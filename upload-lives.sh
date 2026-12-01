@@ -61,7 +61,8 @@ MIN_LIVE_MB="${SALSABEEL_UPLOADER_MIN_LIVE_MB:-100}"   # smaller than this, or s
 MIN_LIVE_SECONDS=600                                   # is a test recording, not a live
 DRIVE_MARGIN_MB=200    # room kept free in Google Drive
 # Uploading during a live: as much of the line as the stream can spare. LIVE_UPLOAD=off waits for the live to end.
-LIVE_UPLOAD=on
+# Off since 1 Dec 2026 (Brandon: "We are having issues with the bandwidth on the lives"): it uploads after each live.
+LIVE_UPLOAD="${SALSABEEL_UPLOADER_LIVE_UPLOAD:-off}"
 LIVE_UPLOAD_MAX_MBIT=20        # the ceiling is the lowest of: this hard cap ("" = none) ...
 LIVE_LINE_SHARE=40             # ... this % of the line's measured upload speed ...
 LIVE_STREAM_RESERVE_MBIT=10    # ... and the line less this, kept for the stream (LIVE Studio sends about 4-6 Mbit/s)

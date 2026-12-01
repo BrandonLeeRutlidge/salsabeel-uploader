@@ -23,6 +23,7 @@ export SALSABEEL_UPLOADER_NO_WATCH=1                 # the live watcher off, exc
 printf '#!/bin/bash\necho "$*" >> "%s"\n' "$ROOT/launchctl-calls" > "$ROOT/fake-launchctl"; chmod +x "$ROOT/fake-launchctl"
 export SALSABEEL_UPLOADER_LAUNCHCTL="$ROOT/fake-launchctl"   # never starts a real background job
 export SALSABEEL_UPLOADER_TEST=1                  # it may follow recordings in temporary folders (where this test works)
+export SALSABEEL_UPLOADER_LIVE_UPLOAD=on              # the during-a-live checks (shipped off since 1 Dec; one check below)
 export SALSABEEL_UPLOADER_PING="$ROOT/fake-ping" SALSABEEL_UPLOADER_PING_HOSTS=testhost   # never the real internet
 mkdir -p "$HOME"
 cat > "$ROOT/fake-ping" <<EOF
@@ -224,6 +225,8 @@ head -c 4096 /dev/zero > "$REC/finished_earlier.mp4"; ago "$REC/finished_earlier
 head -c 4096 /dev/zero > "$REC/live_now.mp4"            # being written right now
 before=$(count "$DRIVE" "Salsabeel live *.mp4")
 rm -f "$ROOT/app/status-sent"
+check "shipped with uploading during a live OFF (Brandon, 1 Dec: bandwidth on the lives): it waits for the live to end" \
+      'grep -qxF "LIVE_UPLOAD=\"\${SALSABEEL_UPLOADER_LIVE_UPLOAD:-off}\"" "$ROOT/app/upload-lives.sh"'
 setup "$DRIVE" 'LIVE_UPLOAD=off'
 bash "$ROOT/app/upload-lives.sh"
 check "LIVE_UPLOAD=off: while a live is recording, nothing uploads (the stream keeps the internet)" \
