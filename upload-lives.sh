@@ -88,6 +88,8 @@ LINE_SAMPLE_MIN_SECONDS=60     # ... over at least this long
 LINE_SAMPLE_EVERY=600          # and one every 10 minutes at full speed, so a long upload cut short still gives one
 RATE_WAIT_MIN=5                # Google Drive says "slow down" (rate limit): wait this many minutes before trying again,
 RATE_WAIT_MAX=60               #   twice as long each time in a row, up to this; a good upload resets it
+REFUSED_RETRY_HOURS=24         # Drive refused a whole live ("storage quota", or it kept refusing): not sent again until Drive
+                               #   has more free space, or this long has passed (each try re-sends GBs; 1 Dec: 8.5 GB an hour)
 CLEAR_EVERY=120                # how often it looks for lives the cloud has taken (every minute while Drive is full)
 PING_HOSTS="${SALSABEEL_UPLOADER_PING_HOSTS:-1.1.1.1 8.8.8.8}"
 PING="${SALSABEEL_UPLOADER_PING:-ping}"
@@ -1644,6 +1646,21 @@ if [ "$count" -eq 0 ]; then
     exit 0
 fi
 rm -f "$APP_DIR/full-noted"
+# Drive refused the last try at a whole live: no new try (GBs each) until it has more room, or a day has passed
+if [ -f "$APP_DIR/refused" ]; then
+    read -r rf_at rf_free < "$APP_DIR/refused" 2>/dev/null
+    rf_next=$(( ${rf_at:-0} + REFUSED_RETRY_HOURS * 3600 ))
+    if [ -n "$free" ] && [ "$free" -gt $(( ${rf_free:-0} + 536870912 )) ] 2>/dev/null; then
+        log "Google Drive has more room now ($(( free / 1048576 )) MB free, was $(( ${rf_free:-0} / 1048576 )) MB): trying the upload again."
+        rm -f "$APP_DIR/refused"
+    elif [ "$(date +%s)" -ge "$rf_next" ] 2>/dev/null; then
+        log "A day since Google Drive refused the upload: trying once more."
+        rm -f "$APP_DIR/refused"
+    else
+        NOW_LINE="Google Drive refused the last upload (no room): the next try is when Drive has more room, or at $(clock_of "$rf_next" "%a %H:%M")"
+        status_full; status_if_due; exit 0
+    fi
+fi
 PROGRESS="$APP_DIR/upload-progress.log"
 short_urls() { sed -E 's#(https?://[^?" ]*)\?[^" ]*#\1#g'; }   # a web address's long tail cut off, so the reason fits in the note
 : > "$PROGRESS"
@@ -1896,7 +1913,7 @@ if [ -n "$paused" ]; then
     now_live "$left"
 elif [ -n "$ok" ]; then
     log "Uploaded to $DEST"
-    rm -f "$APP_DIR/rate-wait"   # Drive is happy again
+    rm -f "$APP_DIR/rate-wait" "$APP_DIR/refused"   # Drive is happy again
     if [ -n "$PARTS" ]; then total=$FSIZE; fi
     if [ "$mode" = full ]; then line_sample $(( total - full_b )) $(( $(date +%s) - full_t )); fi   # the line's speed
     status_done
@@ -1907,11 +1924,13 @@ elif [ -n "$ok" ]; then
 else
     { grep -m 2 -E 'ERROR|low level retry|Failed to' "$PROGRESS" | short_urls | cut -c1-300   # the head of rclone's error (what failed, and why) ...
       grep -vE ' / .*[0-9]+%' "$PROGRESS" | tail -n 5 | short_urls; } >> "$LOG"           # ... and its end
-    if grep -qiE 'storageQuotaExceeded|quota has been exceeded|quotaExceeded' "$PROGRESS"; then
-        log "Google Drive is full: it stays in \"Ready to upload\" and is tried again in a minute."
+    if [ -n "$resent" ] || grep -qiE 'storageQuotaExceeded|quota has been exceeded|quotaExceeded' "$PROGRESS"; then
+        # Drive refused the whole live: each try re-sends GBs, so no new try until it has more room, or a day has passed
+        echo "$(date +%s) ${free:-0}" > "$APP_DIR/refused"
+        log "Google Drive is full: it refused the upload, so it waits until Drive has more free space, or $REFUSED_RETRY_HOURS hours, before trying again (it stays in \"Ready to upload\")."
         status_full
         now_full "$left"
-    elif [ -n "$resent" ] || grep -qiE 'rateLimitExceeded|userRateLimitExceeded|rate limit exceeded|Error 429|too many requests' "$PROGRESS"; then
+    elif grep -qiE 'rateLimitExceeded|userRateLimitExceeded|rate limit exceeded|Error 429|too many requests' "$PROGRESS"; then
         # Not the internet: Google Drive wants fewer requests for a while. Wait, twice as long each time in a row.
         rw_mins=$RATE_WAIT_MIN
         if [ -f "$APP_DIR/rate-wait" ]; then
@@ -1920,7 +1939,7 @@ else
         fi
         rw_until=$(( $(date +%s) + rw_mins * 60 ))
         echo "$rw_until $rw_mins" > "$APP_DIR/rate-wait"
-        if [ -n "$resent" ]; then why="Google Drive kept refusing the upload"; else why="Google Drive asked to slow down (rate limit)"; fi
+        why="Google Drive asked to slow down (rate limit)"
         log "$why, so it waits $(plural "$rw_mins" minute minutes) before trying again (what is in Drive is kept)."
         status_slowdown "$(clock_of "$rw_until" %H:%M)"
         NOW_LINE="Google Drive asked to slow down: the next try is at $(clock_of "$rw_until" %H:%M)"
