@@ -265,13 +265,20 @@ function run(argv) {
   var fm = $.NSFileManager.defaultManager;
   var app = $.NSApplication.sharedApplication, picked = "", closed = false, shown = 0, snapped = {};
   var testSnap = ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey("SALSABEEL_WHO_TEST_SNAP")) || "";
+  var tStart = Date.now(), stepFile = page.replace(/[^\/]*$/, "") + "step.txt";
+  function step(s) {   // (for the log: how far it got, if it never finishes loading)
+    try { $(s + " (" + Math.round((Date.now() - tStart) / 1000) + " s in)").writeToFileAtomicallyEncodingError(stepFile, true, 4, $()); } catch (e) {}
+  }
+  step("the window script started");
   app.setActivationPolicy(1);   // no Dock icon
   // macOS "App Nap" puts a background job with no window showing to sleep, so the hidden window never finished
   // loading on the Mac (30 Nov: "had not finished loading (1210 s after it started)"). Tell macOS it is wanted now.
   // (user-initiated + latency-critical: 0x00FFFFFF + 0xFF00000000; added, as JavaScript bit maths is only 32 bits)
   var awake = null;
   try { awake = $.NSProcessInfo.processInfo.beginActivityWithOptionsReason(0x00FFFFFF + 0xFF00000000, "Salsabeel: Clock in"); } catch (e) {}
+  step("asked macOS to keep it awake");
   app.finishLaunching;
+  step("set up as an app");
   ObjC.registerSubclass({ name: "SalsabeelWho", protocols: ["NSWindowDelegate"], methods: {
     "windowWillClose:": { types: ["void", ["id"]], implementation: function (n) { closed = true; } } } });
   function pump(seconds) {   // answer the window for up to this long (no beachball)
@@ -292,6 +299,7 @@ function run(argv) {
     v1.loadFileURLAllowingReadAccessToURL(url, url.URLByDeletingLastPathComponent);
     wins.push(w1); wvs.push(v1);
   }
+  step("made " + wins.length + " window(s), page loading");
   var win = wins[0], wv = wvs[0];
   function titleOf(v) { var t = v.title; return (t && !t.isNil()) ? ObjC.unwrap(t) : ""; }
   function title() {   // the one that was tapped, if any (then that is the one that shows the thank-you)
@@ -313,13 +321,15 @@ function run(argv) {
       });
     } catch (e) { $(String(e)).writeToFileAtomicallyEncodingError(testSnap + "/" + name + ".err", true, 4, $()); }
   }
-  var t0 = Date.now(), ready = false, reported = false;
+  var t0 = Date.now(), ready = false, reported = false, pumps = 0;
   while (!picked && !closed && (!shown || Date.now() - shown < 900000)) {   // the shell closes it sooner (10 minutes)
     pump(shown || !trigger ? 0.1 : 0.05);
+    if (!ready && pumps++ % 20 === 0) step("waiting for the page");
     var t = title();
     if (!ready && wvs.every(function (v) { return titleOf(v).indexOf("Salsabeel") === 0; })) {
       ready = true;
       if (trigger) $("ready").writeToFileAtomicallyEncodingError(trigger + ".ready", true, 4, $());
+      step("page loaded");
     }
     if (!shown && ready && (!trigger || fm.fileExistsAtPath(trigger))) {   // centred on every screen, in front of everything
       app.activateIgnoringOtherApps(true);
@@ -924,7 +934,10 @@ chime() {   # a short, soft sound so they look at the screen ("Clock in" is wait
 }   # once a name is in, the window gets this long to say thanks and close
 shown_note() {   # the window's own report (a second after it shows): did it really show, on how many screens, what was in front
     local sc vis fr
-    if [ ! -s "$1" ]; then log "\"Clock in\": the window did not say whether it is on screen (waited ${2:-?} s)."; return 0; fi
+    if [ ! -s "$1" ]; then
+        sc=$(head -n 1 "$(dirname "$1")/step.txt" 2>/dev/null | cut -c1-100)
+        log "\"Clock in\": the window did not say whether it is on screen (waited ${2:-?} s${sc:+; its last step: $sc})."; return 0
+    fi
     sc=$(sed -n 's/.*screens=\([0-9]*\).*/\1/p' "$1"); vis=$(sed -n 's/.*visible=\([0-9]*\).*/\1/p' "$1"); fr=$(sed -n 's/.*front=//p' "$1" | head -n 1)
     if [ "${vis:-0}" -gt 0 ]; then
         log "\"Clock in\" is on screen: visible on $vis of $(plural "${sc:-1}" screen screens) (in front: ${fr:-?})."
@@ -939,7 +952,7 @@ ask_window() {   # base names...: on this Mac's screen; the name clicked goes to
     if [ -n "${ADOPT_STANDBY:-}" ] && standby_ready; then   # the window is loaded and waiting: show it now
         info="$STANDBY/shown.txt"; rm -f "$info"
         touch "$STANDBY/trigger"; pid=$(cat "$STANDBY/pid"); ans="$STANDBY/out"; adopted=1; wait_note=6
-    elif rm -f "$info" && [ -n "$ASK" ]; then "$ASK" "$@" > "$ans" 2>/dev/null & pid=$!
+    elif rm -f "$info" "$APP_DIR/step.txt" && [ -n "$ASK" ]; then "$ASK" "$@" > "$ans" 2>/dev/null & pid=$!
     else who_window "$@" > "$ans" 2>/dev/null & pid=$!
     fi
     while :; do
@@ -1010,7 +1023,9 @@ standby_why() {   # why no loaded window was ready (for the log and the note)
     elif ! kill -0 "$(cat "$STANDBY/pid")" 2>/dev/null; then
         e=$(grep -v '^[[:space:]]*$' "$STANDBY/err" 2>/dev/null | tail -n 1 | cut -c1-160)
         echo "the loaded window had quit${e:+ (\"$e\")}"
-    elif [ ! -f "$STANDBY/trigger.ready" ]; then echo "the loaded window had not finished loading ($(( $(date +%s) - $(mtime "$STANDBY/pid") )) s after it started)"
+    elif [ ! -f "$STANDBY/trigger.ready" ]; then
+        e="none"; if [ -f "$STANDBY/step.txt" ]; then e="$(head -n 1 "$STANDBY/step.txt" | cut -c1-100), $(( $(date +%s) - $(mtime "$STANDBY/step.txt") )) s ago"; fi
+        echo "the loaded window had not finished loading ($(( $(date +%s) - $(mtime "$STANDBY/pid") )) s after it started; last step: $e)"
     else echo "unknown"; fi
 }
 standby_note() {   # the note's line: is the helper running and a window loaded, and how often it has had to reload
@@ -1034,7 +1049,9 @@ standby_start() {   # a window, loaded and hidden, for the names in Drive now
     if [ -n "${SALSABEEL_UPLOADER_STANDBY_CMD:-}" ]; then   # (the self-test: a pretend window)
         "$SALSABEEL_UPLOADER_STANDBY_CMD" "$STANDBY/trigger" "${names[@]}" > "$STANDBY/out" 2>/dev/null </dev/null &
     else
+        echo "making the page" > "$STANDBY/step.txt"
         who_page "${names[@]}" && cp -f "$APP_DIR/who.html" "$STANDBY/who.html" &&
+            { echo "starting the window script" > "$STANDBY/step.txt"; } &&
             osascript -l JavaScript -e "$WHO_WINDOW" "$STANDBY/who.html" "$WHO_W" "$WHO_H" "$STANDBY/trigger" \
                 > "$STANDBY/out" 2> "$STANDBY/err" </dev/null &
     fi
