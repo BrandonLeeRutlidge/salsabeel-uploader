@@ -279,23 +279,28 @@ function run(argv) {
   step("asked macOS to keep it awake");
   app.finishLaunching;
   step("set up as an app");
-  ObjC.registerSubclass({ name: "SalsabeelWho", protocols: ["NSWindowDelegate"], methods: {
-    "windowWillClose:": { types: ["void", ["id"]], implementation: function (n) { closed = true; } } } });
+  try { ObjC.registerSubclass({ name: "SalsabeelWho", protocols: ["NSWindowDelegate"], methods: {
+    "windowWillClose:": { types: ["void", ["id"]], implementation: function (n) { closed = true; } } } }); } catch (e) {}
+  step("window helper ready");
   function pump(seconds) {   // answer the window for up to this long (no beachball)
     var ev = app.nextEventMatchingMaskUntilDateInModeDequeue($.NSEventMaskAny, $.NSDate.dateWithTimeIntervalSinceNow(seconds), $.NSDefaultRunLoopMode, true);
     if (ev && !ev.isNil()) app.sendEvent(ev);
   }
   // One window on every screen (an external monitor may be the one they look at); a tap on any of them counts
   var screens = $.NSScreen.screens, nScreens = Number(screens.count), wins = [], wvs = [];
+  step("found " + nScreens + " screen(s)");
   var url = $.NSURL.fileURLWithPath(page), info = page.replace(/[^\/]*$/, "") + "shown.txt";
   for (var i = 0; i < Math.max(1, nScreens); i++) {
     var w1 = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(0, 0, W, H), 1 | 2, 2, false);
+    step("window " + (i + 1) + " made");
     w1.title = "Salsabeel"; w1.releasedWhenClosed = false; w1.delegate = $.SalsabeelWho.alloc.init;
     w1.level = 1000;               // above every other window, menus and the Dock (the screen saver level)
     w1.collectionBehavior = 1 | 16 | 256;   // every Space, stays put, and over full-screen apps (like LIVE Studio)
     w1.backgroundColor = $.NSColor.colorWithSRGBRedGreenBlueAlpha(14 / 255, 14 / 255, 16 / 255, 1);
+    step("window " + (i + 1) + ": making its web view");
     var v1 = $.WKWebView.alloc.initWithFrameConfiguration($.NSMakeRect(0, 0, W, H), $.WKWebViewConfiguration.alloc.init);
     w1.contentView = v1;
+    step("window " + (i + 1) + ": loading the page");
     v1.loadFileURLAllowingReadAccessToURL(url, url.URLByDeletingLastPathComponent);
     wins.push(w1); wvs.push(v1);
   }
@@ -539,6 +544,9 @@ send_status() {
         echo "Free on the Mac:    $(df -h "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')"
         echo "Google Drive space:"
         echo "${drive:-  (not available)}"
+        echo
+        echo "Clock in, lives and uploads (the last 16):"
+        grep -E 'Clock in|Live started|Live stopped|Recording (started|finished)|Uploading |Uploaded to ' "$LOG" 2>/dev/null | tail -n 16 | sed 's/^/  /'
         echo
         echo "The end of the log:"
         tail -n 40 "$LOG" 2>/dev/null | sed 's/^/  /'
