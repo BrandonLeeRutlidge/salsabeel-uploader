@@ -277,7 +277,16 @@ check "Google Drive full: the live waits on the Mac, and the page says Drive is 
       '[ "$(count "$REC/Ready to upload" "*.mp4")" = 1 ] && grep -q "Google Drive is full" "$PAGE" && grep -q "Google Drive is full" "$ROOT/test.log"'
 check "Google Drive full: the note says \"Google Drive is full: 1 live waits on the Mac\"" \
       'now_is "$NOTE" "Google Drive is full: 1 live waits on the Mac"'
-setup "$DRIVE"; bash "$ROOT/app/upload-lives.sh"
+# 1 Dec: each refused try re-sent 8.5 GB. Not again until Drive has more room, or a day has passed.
+check "refused for want of room: it remembers, and says it waits for more room or a day" \
+      '[ -f "$ROOT/app/refused" ] && grep -q "waits until Drive has more free space, or 24 hours" "$ROOT/test.log"'
+n_ref=$(grep -c "it refused the upload" "$ROOT/test.log"); bash "$ROOT/app/upload-lives.sh"
+check "... so the next run does not send it again" \
+      '[ "$(grep -c "it refused the upload" "$ROOT/test.log")" = "$n_ref" ] && [ "$(count "$REC/Ready to upload" "*.mp4")" = 1 ]'
+echo "$(( $(date +%s) - 25 * 3600 )) 0" > "$ROOT/app/refused"; bash "$ROOT/app/upload-lives.sh"
+check "... but a day later it tries once more" 'grep -q "A day since Google Drive refused the upload: trying once more" "$ROOT/test.log"'
+rm -f "$ROOT/app/refused"; setup "$DRIVE"; bash "$ROOT/app/upload-lives.sh"
+check "... and a good upload clears it" '[ ! -f "$ROOT/app/refused" ] && [ "$(count "$REC/Ready to upload" "*.mp4")" = 0 ]'
 
 # A short recording is a test, not a live: it goes beside the status note, never with the lives
 before=$(count "$DRIVE" "Salsabeel live *.mp4")
@@ -931,18 +940,18 @@ check "a file sent again and again: stopped once rclone's total grows past 1.5 t
        [ -e "$REC/Ready to upload/Salsabeel live 2026-11-15 19-09.mp4" ]'
 check "rclone's reason for starting again (its debug \"low level retry\" line) shows in the log while it's still trying, without the web address's long tail" \
       'grep -q "rclone says (it keeps trying): .*files\": googleapi: Error 500" "$ROOT/test.log" && ! grep -q "upload_id" "$ROOT/test.log"'
-check "then it waits 5 minutes before trying again (not every minute)" \
-      '[ "$(cut -d" " -f2 "$ROOT/app/rate-wait")" = 5 ] && grep -q "Google Drive kept refusing the upload, so it waits 5 minutes" "$ROOT/test.log"'
+check "then it waits for more room in Drive, or a day, before sending it again (not every minute or hour)" \
+      '[ -f "$ROOT/app/refused" ] && grep -q "it refused the upload, so it waits until Drive has more free space" "$ROOT/test.log"'
 check "... a loop with no IPv6 break behind it does not switch to IPv4 only" '[ ! -f "$ROOT/app/ipv4-only" ] && ! grep -q -- "--bind" "$ROOT/resend-args"'
 # 25 Nov: the reason was "write tcp [IPv6]->[Google IPv6]:443: broken pipe": then uploads use IPv4 only for 7 days
-rm -f "$ROOT/app/rate-wait"; : > "$ROOT/test.log"; RESEND_V6=1 bash "$ROOT/app/upload-lives.sh"
+rm -f "$ROOT/app/rate-wait" "$ROOT/app/refused"; : > "$ROOT/test.log"; RESEND_V6=1 bash "$ROOT/app/upload-lives.sh"
 check "the IPv6 connection to Google broke behind the loop: IPv4 only from now on, and it says so" \
       '[ -f "$ROOT/app/ipv4-only" ] && grep -q "over IPv6 kept breaking, so uploads use IPv4 only for the next 7 days" "$ROOT/test.log"'
-rm -f "$ROOT/app/rate-wait" "$ROOT/resend-args"; bash "$ROOT/app/upload-lives.sh"
+rm -f "$ROOT/app/rate-wait" "$ROOT/app/refused" "$ROOT/resend-args"; bash "$ROOT/app/upload-lives.sh"
 check "... the next upload goes over IPv4 only (rclone --bind 0.0.0.0)" 'grep -q -- "--bind 0.0.0.0" "$ROOT/resend-args"'
-ago "$ROOT/app/ipv4-only" $(( 8 * 24 * 60 )); rm -f "$ROOT/app/rate-wait" "$ROOT/resend-args"; : > "$ROOT/test.log"; bash "$ROOT/app/upload-lives.sh"
+ago "$ROOT/app/ipv4-only" $(( 8 * 24 * 60 )); rm -f "$ROOT/app/rate-wait" "$ROOT/app/refused" "$ROOT/resend-args"; : > "$ROOT/test.log"; bash "$ROOT/app/upload-lives.sh"
 check "... and after 7 days IPv6 is allowed again" '[ ! -f "$ROOT/app/ipv4-only" ] && ! grep -q -- "--bind" "$ROOT/resend-args" && grep -q "may use IPv6 again" "$ROOT/test.log"'
-rm -f "$ROOT/app/rate-wait" "$ROOT/app/ipv4-only" "$ROOT/resend-args" "$REC/Ready to upload/Salsabeel live 2026-11-15 19-09.mp4"; setup "$DRIVE"
+rm -f "$ROOT/app/rate-wait" "$ROOT/app/refused" "$ROOT/app/ipv4-only" "$ROOT/resend-args" "$REC/Ready to upload/Salsabeel live 2026-11-15 19-09.mp4"; setup "$DRIVE"
 
 # Parts left from an unfinished upload (parts now off): deleted once that live went up whole, and nothing else
 PP="$DRIVE/Parts"; rm -rf "$PP"; mkdir -p "$PP/Salsabeel live 2026-11-13 16-24.mp4" "$PP/Salsabeel live 2026-11-16 10-00.mp4" "$PP/Salsabeel live 2026-11-16 11-00.mp4" "$PP/holiday"
