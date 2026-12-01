@@ -279,9 +279,7 @@ function run(argv) {
   step("asked macOS to keep it awake");
   app.finishLaunching;
   step("set up as an app");
-  try { ObjC.registerSubclass({ name: "SalsabeelWho", protocols: ["NSWindowDelegate"], methods: {
-    "windowWillClose:": { types: ["void", ["id"]], implementation: function (n) { closed = true; } } } }); } catch (e) {}
-  step("window helper ready");
+  // (no window delegate: on the Mac it never got past making one, 1 Dec. A close is seen as "no window showing" instead.)
   function pump(seconds) {   // answer the window for up to this long (no beachball)
     var ev = app.nextEventMatchingMaskUntilDateInModeDequeue($.NSEventMaskAny, $.NSDate.dateWithTimeIntervalSinceNow(seconds), $.NSDefaultRunLoopMode, true);
     if (ev && !ev.isNil()) app.sendEvent(ev);
@@ -293,7 +291,7 @@ function run(argv) {
   for (var i = 0; i < Math.max(1, nScreens); i++) {
     var w1 = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(0, 0, W, H), 1 | 2, 2, false);
     step("window " + (i + 1) + " made");
-    w1.title = "Salsabeel"; w1.releasedWhenClosed = false; w1.delegate = $.SalsabeelWho.alloc.init;
+    w1.title = "Salsabeel"; w1.releasedWhenClosed = false;
     w1.level = 1000;               // above every other window, menus and the Dock (the screen saver level)
     w1.collectionBehavior = 1 | 16 | 256;   // every Space, stays put, and over full-screen apps (like LIVE Studio)
     w1.backgroundColor = $.NSColor.colorWithSRGBRedGreenBlueAlpha(14 / 255, 14 / 255, 16 / 255, 1);
@@ -353,13 +351,14 @@ function run(argv) {
     }
     if (shown && Date.now() - shown > 1500) snap("1-who");
     if (shown && t.indexOf("picked:") === 0) picked = t.slice(7);
+    if (shown && !picked && Date.now() - shown > 1000 && !wins.some(function (w) { return w.isVisible; })) closed = true;   // closed with its button
   }
   if (picked) {
     $.NSFileHandle.fileHandleWithStandardOutput.writeData($(picked + "\n").dataUsingEncoding(4));   // the name, first
     wins.forEach(function (w) { if (w !== win) w.orderOut(null); });   // only the tapped one says thank you
     try {
       var end = Date.now() + 3000;
-      while (Date.now() < end && !closed) {   // the thank-you, for a fixed 3 seconds, still answering
+      while (Date.now() < end && win.isVisible) {   // the thank-you, for a fixed 3 seconds, still answering
         pump(0.1);
         if (Date.now() > end - 2000) snap("2-thanks");
       }
@@ -546,7 +545,7 @@ send_status() {
         echo "${drive:-  (not available)}"
         echo
         echo "Clock in, lives and uploads (the last 16):"
-        grep -E 'Clock in|Live started|Live stopped|Recording (started|finished)|Uploading |Uploaded to ' "$LOG" 2>/dev/null | tail -n 16 | sed 's/^/  /'
+        grep -E 'Clock in|Live started|Live stopped|A live started|Recording (started|finished)|Uploading |Uploaded to ' "$LOG" 2>/dev/null | tail -n 16 | sed 's/^/  /'
         echo
         echo "The end of the log:"
         tail -n 40 "$LOG" 2>/dev/null | sed 's/^/  /'
