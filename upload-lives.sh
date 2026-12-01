@@ -266,6 +266,11 @@ function run(argv) {
   var app = $.NSApplication.sharedApplication, picked = "", closed = false, shown = 0, snapped = {};
   var testSnap = ObjC.unwrap($.NSProcessInfo.processInfo.environment.objectForKey("SALSABEEL_WHO_TEST_SNAP")) || "";
   app.setActivationPolicy(1);   // no Dock icon
+  // macOS "App Nap" puts a background job with no window showing to sleep, so the hidden window never finished
+  // loading on the Mac (30 Nov: "had not finished loading (1210 s after it started)"). Tell macOS it is wanted now.
+  // (user-initiated + latency-critical: 0x00FFFFFF + 0xFF00000000; added, as JavaScript bit maths is only 32 bits)
+  var awake = null;
+  try { awake = $.NSProcessInfo.processInfo.beginActivityWithOptionsReason(0x00FFFFFF + 0xFF00000000, "Salsabeel: Clock in"); } catch (e) {}
   app.finishLaunching;
   ObjC.registerSubclass({ name: "SalsabeelWho", protocols: ["NSWindowDelegate"], methods: {
     "windowWillClose:": { types: ["void", ["id"]], implementation: function (n) { closed = true; } } } });
