@@ -100,6 +100,9 @@ CHECKS_FOLDER="Uploader checks"
 # "Who are you?": when a live starts, a button per presenter; one click saves it (on this Mac's screen only).
 # The names come from "Uploader checks/Presenters.txt" in Drive (the cloud fills it; never from the update repo).
 # The answer goes next to the live in Drive as "<recording>.presenters.txt", one name per line.
+ALL_OFF="${SALSABEEL_UPLOADER_ALL_OFF:-on}"   # on (2 Dec, Main: the old Mac was slowed and presenters blocked mid-live):
+                               #   no "Clock in", no windows, no pop-ups, no uploads. Only the update check (and a
+                               #   short note to Drive, hourly) still runs, so it can be turned back on from here.
 PRESENTERS_ASK=on
 PRESENTERS_WAIT="${SALSABEEL_UPLOADER_ASK_WAIT:-600}"   # the list closes by itself after this long
 PRESENTERS_CHIME=on            # a soft chime when "Clock in" shows, again every PRESENTERS_CHIME_EVERY seconds until a tap
@@ -531,7 +534,9 @@ send_status() {
         fi
         echo "Line:               $(line_report)"
         echo "LIVE Studio sound:  $(live_studio_sound)"
-        if [ "$PRESENTERS_ASK" = on ] && [ -n "$(presenter_names | head -n 1)" ]; then echo "Clock in:           $(standby_note)"; fi
+        if [ "$ALL_OFF" = on ]; then
+            echo "Switched off:       yes: no Clock in, no windows, no uploads; osascript running: $(ps -axo pcpu=,command= 2>/dev/null | awk '$2 ~ /osascript$/ {n++; c+=$1} END {printf "%d (CPU %.0f%%)", n, c}')"
+        elif [ "$PRESENTERS_ASK" = on ] && [ -n "$(presenter_names | head -n 1)" ]; then echo "Clock in:           $(standby_note)"; fi
         if own_app_keys; then   # our own Google app: switched yet?
             if on_own_app; then echo "Google app:         Salsabeel's own (switched)"
             elif [ -f "$APP_DIR/signin-asked" ]; then echo "Google app:         rclone's shared one; sign-in last asked $(clock_of "$(mtime "$APP_DIR/signin-asked")" '%d %b %H:%M')"
@@ -811,6 +816,36 @@ clock_of() { if [ "$(uname)" = "Darwin" ]; then date -r "$1" "+$2"; else date -d
 if [ "${1:-}" = "--live-ceiling" ]; then mbit_of "$(ceiling_kbit)"; exit 0; fi   # (for the self-test)
 STATUS_ONLY=""; if [ "${1:-}" = "--status-now" ]; then STATUS_ONLY=1; fi   # (sent below, once every part of the note is defined)
 if [ -z "$STATUS_ONLY" ]; then note_sleep; fi
+
+# Switched off (ALL_OFF): stop the "Clock in" helper and every window this uploader ever started (old versions
+# too), and any upload under way. LIVE Studio, its recordings and its folder are never touched.
+all_off_now() {
+    local lc="${SALSABEEL_UPLOADER_LAUNCHCTL:-launchctl}" hp="${SALSABEEL_UPLOADER_HELPER_PLIST:-$HOME/Library/LaunchAgents/com.salsabeel.clock-in.plist}" old f
+    if [ -f "$hp" ]; then
+        "$lc" bootout "gui/$(id -u)/com.salsabeel.clock-in" >/dev/null 2>&1; rm -f "$hp"
+        log "Switched off: the \"Clock in\" helper is stopped and removed. Nothing shows on screen, and nothing uploads."
+    fi
+    old=$(cat "$APP_DIR/running.pid" 2>/dev/null)
+    if [ -n "$old" ] && [ "$old" != "$$" ] && kill -0 "$old" 2>/dev/null; then
+        pkill -P "$old" >/dev/null 2>&1; kill "$old" 2>/dev/null; sleep 1; pkill -9 -P "$old" >/dev/null 2>&1; kill -9 "$old" 2>/dev/null
+        rm -f "$APP_DIR/running.pid"
+        log "Switched off: the upload under way is stopped (the recording stays on this Mac)."
+    fi
+    for f in live-watch.pid signin.pid; do
+        old=$(cat "$APP_DIR/$f" 2>/dev/null); if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then kill "$old" 2>/dev/null; fi; rm -f "$APP_DIR/$f"
+    done
+    if [ "${1:-}" != --clock-in-helper ]; then pkill -f -- '--clock-in-helper' >/dev/null 2>&1; fi   # (old helpers too)
+    if pgrep -f 'osascript.*(Salsabeel|ObjC\.import|Clock in)' >/dev/null 2>&1; then
+        pkill -f 'osascript.*(Salsabeel|ObjC\.import|Clock in)' >/dev/null 2>&1; sleep 1
+        pkill -9 -f 'osascript.*(Salsabeel|ObjC\.import|Clock in)' >/dev/null 2>&1
+        log "Switched off: closed the uploader's windows still open (Clock in, sign-in)."
+    fi
+    rm -rf "$APP_DIR/standby"
+}
+if [ "$ALL_OFF" = on ] && [ -z "$STATUS_ONLY" ]; then
+    all_off_now "${1:-}"
+    if [ "${1:-}" = --clock-in-helper ]; then exit 0; fi
+fi
 
 # One copy at a time (launchd already avoids overlaps; this covers a manual run as well).
 PIDFILE="$APP_DIR/running.pid"
@@ -1540,6 +1575,7 @@ maybe_ask_signin() {   # once the keys are here and it isn't switched yet: ask (
     set +m
 }
 if [ -n "$STATUS_ONLY" ]; then send_status; exit $?; fi
+if [ "$ALL_OFF" = on ]; then STATUS_EVERY=3600; NOW_LINE="Switched off: no Clock in, no windows, no uploads"; if [ ! -f "$APP_DIR/off-noted" ] || [ ! -f "$APP_DIR/status-sent" ] || [ $(( $(date +%s) - $(mtime "$APP_DIR/status-sent") )) -ge 3600 ]; then send_status >/dev/null 2>&1 && touch "$APP_DIR/off-noted"; fi; exit 0; fi
 if [ "${1:-}" = --signin-window ]; then signin_window "${2:-ask}"; exit 0; fi   # (a check: the window on its own)
 if [ "${1:-}" = --clock-in-helper ]; then clock_in_helper; exit 0; fi
 follow_live_studio
