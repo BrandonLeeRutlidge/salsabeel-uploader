@@ -18,6 +18,7 @@ export SALSABEEL_UPLOADER_DIR="$ROOT/app" SALSABEEL_UPLOADER_LOG="$ROOT/test.log
 export SALSABEEL_UPLOADER_TEMPLATE="$PWD/status-page.html"
 export HOME="$ROOT/home"                          # its backup copy and background job file stay in the test folder
 export SALSABEEL_UPLOADER_RECORDER="fakerec$$x"  # only the test's pretend LIVE Studio counts, never the real one
+export SALSABEEL_UPLOADER_ALL_OFF=off           # (switched off by default since 2 Dec; one check below tests that)
 export SALSABEEL_UPLOADER_MIN_LIVE_MB=0           # the test videos are tiny; one check below sets a size
 export SALSABEEL_UPLOADER_NO_WATCH=1                 # the live watcher off, except where it is tested
 printf '#!/bin/bash\necho "$*" >> "%s"\n' "$ROOT/launchctl-calls" > "$ROOT/fake-launchctl"; chmod +x "$ROOT/fake-launchctl"
@@ -1111,6 +1112,22 @@ rm -f "$ROOT/app/live-studio-sound" "$ROOT/app/status-sent"; setup "$DRIVE"; bas
 check "the note has LIVE Studio's sound settings (from its own files), and nothing else from them" \
       'grep -q "^LIVE Studio sound: .*\"audioCaptureMode\":\"desktopAndMic\"" "$NOTE" && grep -q "\"micVolume\":80" "$NOTE" && ! grep -q "theme" "$NOTE"'
 rm -rf "$HOME/Library/Application Support/TikTok LIVE Studio" "$ROOT/app/live-studio-sound"
+
+# Switched off (2 Dec): the helper goes, every window the uploader started closes, any upload stops, nothing is sent
+echo '<plist/>' > "$HOME/Library/LaunchAgents/com.salsabeel.clock-in.plist"; : > "$ROOT/launchctl-calls"
+( exec -a "osascript -l JavaScript -e ObjC.import(Cocoa) Salsabeel" sleep 300 ) & offwin=$!
+( exec -a "osascript -e display dialog hello" sleep 300 ) & otherosa=$!
+sleep 300 & fakeup=$!; echo "$fakeup" > "$ROOT/app/running.pid"
+setup "$DRIVE"; mkdir -p "$REC"; head -c 2048 /dev/urandom > "$REC/Record_off.mp4"; rm -f "$ROOT/app/off-noted"
+SALSABEEL_UPLOADER_ALL_OFF=on bash "$ROOT/app/upload-lives.sh"; offrc=$?; sleep 1
+check "switched off: the run ends quietly (exit 0)" '[ "$offrc" = 0 ]'
+check "... the Clock in helper is stopped and its job file removed" \
+      '[ ! -f "$HOME/Library/LaunchAgents/com.salsabeel.clock-in.plist" ] && grep -q "bootout gui/.*/com.salsabeel.clock-in" "$ROOT/launchctl-calls" && grep -q "Switched off: the \"Clock in\" helper is stopped" "$ROOT/test.log"'
+check "... the uploader's own windows are closed, but no one else's" '! kill -0 "$offwin" 2>/dev/null && kill -0 "$otherosa" 2>/dev/null'
+check "... an upload under way is stopped" '! kill -0 "$fakeup" 2>/dev/null && grep -q "Switched off: the upload under way is stopped" "$ROOT/test.log"'
+check "... nothing is uploaded, and the recording stays on the Mac" '[ ! -e "$DRIVE/Record_off.mp4" ] && [ -f "$REC/Record_off.mp4" ]'
+check "... the note says it is switched off, with the osascript count" 'grep -q "^Switched off: *yes: .*osascript running: [0-9]" "$NOTE"'
+kill "$otherosa" 2>/dev/null; rm -f "$REC/Record_off.mp4" "$ROOT/app/running.pid"
 
 if [ -f manifest.txt ]; then
     check "manifest.txt matches these files (run streaming-mac/build.sh after a change)" \
