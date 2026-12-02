@@ -286,11 +286,12 @@ function run(argv) {
     var ev = app.nextEventMatchingMaskUntilDateInModeDequeue($.NSEventMaskAny, $.NSDate.dateWithTimeIntervalSinceNow(seconds), $.NSDefaultRunLoopMode, true);
     if (ev && !ev.isNil()) app.sendEvent(ev);
   }
-  // One window on every screen (an external monitor may be the one they look at); a tap on any of them counts
-  var screens = $.NSScreen.screens, nScreens = Number(screens.count), wins = [], wvs = [];
-  step("found " + nScreens + " screen(s)");
+  // One window on every screen (an external monitor may be the one they look at); a tap on any of them counts.
+  // The screens are only asked for when it shows: on the Mac, asking at the start never came back (2 Dec: stuck
+  // after "set up as an app" every time), so the first window is made and loaded without them.
+  var screens = null, nScreens = 0, wins = [], wvs = [];
   var url = $.NSURL.fileURLWithPath(page), info = page.replace(/[^\/]*$/, "") + "shown.txt";
-  for (var i = 0; i < Math.max(1, nScreens); i++) {
+  function makeWindow(i) {
     var w1 = $.NSWindow.alloc.initWithContentRectStyleMaskBackingDefer($.NSMakeRect(0, 0, W, H), 1 | 2, 2, false);
     step("window " + (i + 1) + " made");
     w1.title = "Salsabeel"; w1.releasedWhenClosed = false;
@@ -304,7 +305,8 @@ function run(argv) {
     v1.loadFileURLAllowingReadAccessToURL(url, url.URLByDeletingLastPathComponent);
     wins.push(w1); wvs.push(v1);
   }
-  step("made " + wins.length + " window(s), page loading");
+  makeWindow(0);
+  step("made the window, page loading");
   var win = wins[0], wv = wvs[0];
   function titleOf(v) { var t = v.title; return (t && !t.isNil()) ? ObjC.unwrap(t) : ""; }
   function title() {   // the one that was tapped, if any (then that is the one that shows the thank-you)
@@ -338,6 +340,10 @@ function run(argv) {
     }
     if (!shown && ready && (!trigger || fm.fileExistsAtPath(trigger))) {   // centred on every screen, in front of everything
       app.activateIgnoringOtherApps(true);
+      step("showing it: finding the screens");
+      try { screens = $.NSScreen.screens; nScreens = Number(screens.count); } catch (e) { screens = null; nScreens = 0; }
+      step("showing it on " + nScreens + " screen(s)");
+      for (var m = wins.length; m < nScreens; m++) makeWindow(m);   // (the others load as they show: a moment)
       for (var k = 0; k < wins.length; k++) {
         var sf = (k < nScreens ? screens.objectAtIndex(k) : $.NSScreen.mainScreen).frame;
         wins[k].setFrameOrigin($.NSMakePoint(sf.origin.x + (sf.size.width - W) / 2, sf.origin.y + (sf.size.height - H) / 2));
@@ -345,6 +351,7 @@ function run(argv) {
       }
       wins[0].makeKeyWindow;
       shown = Date.now();
+      step("shown");
     }
     if (shown && !reported && Date.now() - shown > 1500) { reported = true; try { report(); } catch (e) {} }
     if (!ready && Date.now() - t0 > 10000) throw new Error("the page did not open");
