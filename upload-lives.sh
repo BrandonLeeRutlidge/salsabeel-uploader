@@ -100,9 +100,18 @@ CHECKS_FOLDER="Uploader checks"
 # "Who are you?": when a live starts, a button per presenter; one click saves it (on this Mac's screen only).
 # The names come from "Uploader checks/Presenters.txt" in Drive (the cloud fills it; never from the update repo).
 # The answer goes next to the live in Drive as "<recording>.presenters.txt", one name per line.
-ALL_OFF="${SALSABEEL_UPLOADER_ALL_OFF:-on}"   # on (2 Dec, Main: the old Mac was slowed and presenters blocked mid-live):
-                               #   no "Clock in", no windows, no pop-ups, no uploads. Only the update check (and a
-                               #   short note to Drive, hourly) still runs, so it can be turned back on from here.
+ALL_OFF="${SALSABEEL_UPLOADER_ALL_OFF:-off}"  # on: no "Clock in", no windows, no pop-ups, no uploads; only the update check
+                               #   (and a short note to Drive, hourly) still runs, so it can be turned back on from here.
+                               #   (On 2 Dec to 16 Dec, after pop-ups covered a live; off again for testing on 17 Dec.)
+ON_SCREEN="${SALSABEEL_UPLOADER_ON_SCREEN:-off}"  # off (16 Dec, Main): nothing ever shows on this Mac's screen during
+                               #   or after a live: no status page, no notifications, no sign-in or "Clock in" window.
+                               #   Bookings in the bloxgroup app replace "Clock in".
+BOOKINGS="${SALSABEEL_UPLOADER_BOOKINGS:-on}"   # on (16 Dec, Brandon: not when "a shift is set to free"): only recordings that
+                               #   overlap a booked slot go up. The cloud writes them to "Uploader checks/Bookings.txt";
+                               #   with no fresh list it waits. Recordings not booked stay on this Mac, never deleted.
+BOOKINGS_EVERY=120             # read the list this often (seconds)
+BOOKINGS_STALE_MIN=30          # a list written longer ago than this is not trusted: uploads wait for a fresh one
+BOOKING_ROOMS=""               # rooms that count (one word each, spaces between); empty: every room in the list
 PRESENTERS_ASK=on
 PRESENTERS_WAIT="${SALSABEEL_UPLOADER_ASK_WAIT:-600}"   # the list closes by itself after this long
 PRESENTERS_CHIME=on            # a soft chime when "Clock in" shows, again every PRESENTERS_CHIME_EVERY seconds until a tap
@@ -132,6 +141,7 @@ if [ ! -x "$APP_DIR/bin/rclone" ] && [ -x "$BACKUP/bin/rclone" ] && mkdir -p "$A
    cp -p "$BACKUP/bin/rclone" "$APP_DIR/bin/rclone"; then RESTORED="$RESTORED bin/rclone"; fi
 if [ -n "$RESTORED" ]; then log "Put back from the backup copy (moved or deleted?):$RESTORED"; fi
 if [ -f "$APP_DIR/config.sh" ]; then . "$APP_DIR/config.sh"; fi
+if [ "$ON_SCREEN" != on ]; then PRESENTERS_ASK=off; fi   # (no "Clock in" without a screen)
 
 if [ "$(uname)" = "Darwin" ]; then
     mtime() { stat -f %m "$1"; }
@@ -176,7 +186,7 @@ write_status() {   # state badge heading message percent detail title
     page=${page//__LINE__/Line: $(line_report 2>/dev/null)}
     printf '%s\n' "$page" > "$PAGE.tmp" && mv -f "$PAGE.tmp" "$PAGE"
 }
-open_page() { "$OPEN_PAGE" "$PAGE" >/dev/null 2>&1 || true; boot_id > "$APP_DIR/page-opened-boot"; }
+open_page() { [ "$ON_SCREEN" = on ] || return 0; "$OPEN_PAGE" "$PAGE" >/dev/null 2>&1 || true; boot_id > "$APP_DIR/page-opened-boot"; }
 human_size() {   # "8.027 MiB" -> "8 MB", "1.234 GiB" -> "1.2 GB"
     case "${1#* }" in
         TiB|TB) printf '%.1f TB' "${1% *}" ;; GiB|GB) printf '%.1f GB' "${1% *}" ;;
@@ -419,6 +429,7 @@ if [ "${1:-}" = "--preview" ]; then   # what the page looks like mid-upload
 fi
 
 notify() {
+    [ "$ON_SCREEN" = on ] || return 0
     if [ -n "${SALSABEEL_UPLOADER_NOTIFY:-}" ]; then "$SALSABEEL_UPLOADER_NOTIFY" "$1"; return 0; fi   # (the self-test)
     if command -v osascript >/dev/null 2>&1; then
         osascript -e "display notification \"$1\" with title \"Salsabeel live uploader\"" >/dev/null 2>&1 || true
@@ -537,6 +548,18 @@ send_status() {
         if [ "$ALL_OFF" = on ]; then
             echo "Switched off:       yes: no Clock in, no windows, no uploads; osascript running: $(ps -axo pcpu=,command= 2>/dev/null | awk '$2 ~ /osascript$/ {n++; c+=$1} END {printf "%d (CPU %.0f%%)", n, c}')"
         elif [ "$PRESENTERS_ASK" = on ] && [ -n "$(presenter_names | head -n 1)" ]; then echo "Clock in:           $(standby_note)"; fi
+        if [ "$ALL_OFF" != on ] && [ -f "$APP_DIR/uploads-on-since" ]; then
+            echo "Uploads on since:   $(clock_of "$(mtime "$APP_DIR/uploads-on-since")" '%a %d %b %H:%M'); older recordings left on this Mac: $(( $(recordings | while IFS= read -r f; do [ "$(mtime "$f")" -lt "$(mtime "$APP_DIR/uploads-on-since")" ] && echo x; done | grep -c . || true) + $(find "$READY" -type f ! -name '.*' ! -newer "$APP_DIR/uploads-on-since" 2>/dev/null | grep -c . || true) ))"
+        fi
+        if [ "$ON_SCREEN" != on ]; then echo "On screen:          nothing (no Clock in, no windows, no notifications)"; fi
+        if [ "$BOOKINGS" = on ]; then
+            if bookings_fresh; then
+                echo "Bookings:           list written $(clock_of "$(bookings_written)" '%a %H:%M'), $(grep -cvE '^(#|$)' "$APP_DIR/bookings.txt" 2>/dev/null || echo 0) slot(s)"
+                nb=$(not_booked | sort); echo "Not booked, left on the Mac: $(printf '%s' "$nb" | grep -c . || true)$( [ -n "$nb" ] && echo " (newest: $(basename "$(printf '%s\n' "$nb" | tail -n 1)"))")"
+            else
+                echo "Bookings:           waiting for a fresh list (Uploader checks/Bookings.txt)$( [ -n "$(bookings_written)" ] && echo ", last written $(clock_of "$(bookings_written)" '%a %H:%M')")"
+            fi
+        fi
         if own_app_keys; then   # our own Google app: switched yet?
             if on_own_app; then echo "Google app:         Salsabeel's own (switched)"
             elif [ -f "$APP_DIR/signin-asked" ]; then echo "Google app:         rclone's shared one; sign-in last asked $(clock_of "$(mtime "$APP_DIR/signin-asked")" '%d %b %H:%M')"
@@ -819,32 +842,52 @@ if [ -z "$STATUS_ONLY" ]; then note_sleep; fi
 
 # Switched off (ALL_OFF): stop the "Clock in" helper and every window this uploader ever started (old versions
 # too), and any upload under way. LIVE Studio, its recordings and its folder are never touched.
-all_off_now() {
+no_windows() {   # the "Clock in" helper gone, and no window of this uploader's left open (old versions too)
     local lc="${SALSABEEL_UPLOADER_LAUNCHCTL:-launchctl}" hp="${SALSABEEL_UPLOADER_HELPER_PLIST:-$HOME/Library/LaunchAgents/com.salsabeel.clock-in.plist}" old f
     if [ -f "$hp" ]; then
         "$lc" bootout "gui/$(id -u)/com.salsabeel.clock-in" >/dev/null 2>&1; rm -f "$hp"
-        log "Switched off: the \"Clock in\" helper is stopped and removed. Nothing shows on screen, and nothing uploads."
+        log "The \"Clock in\" helper is stopped and removed: nothing shows on screen."
     fi
-    old=$(cat "$APP_DIR/running.pid" 2>/dev/null)
-    if [ -n "$old" ] && [ "$old" != "$$" ] && kill -0 "$old" 2>/dev/null; then
-        pkill -P "$old" >/dev/null 2>&1; kill "$old" 2>/dev/null; sleep 1; pkill -9 -P "$old" >/dev/null 2>&1; kill -9 "$old" 2>/dev/null
-        rm -f "$APP_DIR/running.pid"
-        log "Switched off: the upload under way is stopped (the recording stays on this Mac)."
-    fi
-    for f in live-watch.pid signin.pid; do
+    for f in signin.pid; do
         old=$(cat "$APP_DIR/$f" 2>/dev/null); if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then kill "$old" 2>/dev/null; fi; rm -f "$APP_DIR/$f"
     done
     if [ "${1:-}" != --clock-in-helper ]; then pkill -f -- '--clock-in-helper' >/dev/null 2>&1; fi   # (old helpers too)
     if pgrep -f 'osascript.*(Salsabeel|ObjC\.import|Clock in)' >/dev/null 2>&1; then
         pkill -f 'osascript.*(Salsabeel|ObjC\.import|Clock in)' >/dev/null 2>&1; sleep 1
         pkill -9 -f 'osascript.*(Salsabeel|ObjC\.import|Clock in)' >/dev/null 2>&1
-        log "Switched off: closed the uploader's windows still open (Clock in, sign-in)."
+        log "Closed the uploader's windows still open (Clock in, sign-in)."
     fi
     rm -rf "$APP_DIR/standby"
+}
+all_off_now() {
+    local old f
+    no_windows "${1:-}"
+    rm -f "$APP_DIR/uploads-on-since"   # (switched on again later: only recordings from then on)
+    old=$(cat "$APP_DIR/running.pid" 2>/dev/null)
+    if [ -n "$old" ] && [ "$old" != "$$" ] && kill -0 "$old" 2>/dev/null; then
+        pkill -P "$old" >/dev/null 2>&1; kill "$old" 2>/dev/null; sleep 1; pkill -9 -P "$old" >/dev/null 2>&1; kill -9 "$old" 2>/dev/null
+        rm -f "$APP_DIR/running.pid"
+        log "Switched off: the upload under way is stopped (the recording stays on this Mac)."
+    fi
+    for f in live-watch.pid; do
+        old=$(cat "$APP_DIR/$f" 2>/dev/null); if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then kill "$old" 2>/dev/null; fi; rm -f "$APP_DIR/$f"
+    done
 }
 if [ "$ALL_OFF" = on ] && [ -z "$STATUS_ONLY" ]; then
     all_off_now "${1:-}"
     if [ "${1:-}" = --clock-in-helper ]; then exit 0; fi
+elif [ "$ON_SCREEN" != on ] && [ -z "$STATUS_ONLY" ]; then
+    no_windows "${1:-}"
+    if [ "${1:-}" = --clock-in-helper ]; then exit 0; fi
+fi
+# Uploads on: only recordings that finish from now on (older ones stay on this Mac, untouched)
+if [ "$ALL_OFF" != on ] && [ -z "$STATUS_ONLY" ] && [ ! -f "$APP_DIR/uploads-on-since" ] && [ "${SALSABEEL_UPLOADER_ONLY_NEW:-on}" = on ]; then
+    mkdir -p "$APP_DIR" && touch "$APP_DIR/uploads-on-since"
+    log "Uploads are on: only recordings that finish from now on go to Google Drive. Older ones stay on this Mac."
+fi
+if [ -f "$APP_DIR/uploads-on-since" ]; then
+    on_since=$(mtime "$APP_DIR/uploads-on-since")
+    if [ -z "$ONLY_NEW_SINCE" ] || [ "$ONLY_NEW_SINCE" -lt "$on_since" ] 2>/dev/null; then ONLY_NEW_SINCE=$on_since; fi
 fi
 
 # One copy at a time (launchd already avoids overlaps; this covers a manual run as well).
@@ -960,6 +1003,59 @@ read_presenters() {   # the names list from Drive (every PRESENTERS_EVERY). The 
          "$RCLONE" rcat "$DEST/$CHECKS_FOLDER/Presenters.txt" --contimeout 15s --timeout 30s >/dev/null 2>&1; then
         log "Made \"$CHECKS_FOLDER/Presenters.txt\" in Drive, for the cloud to fill with the presenters' names."
     fi
+}
+# --- Bookings (from bloxgroup, through the cloud) ----------------------------------------------------
+iso_epoch() {   # 2026-12-17T15:45:00Z -> seconds
+    if [ "$(uname)" = "Darwin" ]; then date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$1" +%s 2>/dev/null; else date -u -d "$1" +%s 2>/dev/null; fi
+}
+read_bookings() {   # the booked slots from Drive (every BOOKINGS_EVERY). As with Presenters.txt the Mac makes the file,
+    local t list   # and the cloud updates it in place (the Mac can only see files it made itself).
+    [ "$BOOKINGS" = on ] || return 0
+    t=$(date +%s)
+    if [ -f "$APP_DIR/bookings-checked" ] && [ $(( t - $(mtime "$APP_DIR/bookings-checked") )) -lt "$BOOKINGS_EVERY" ]; then return 0; fi
+    touch "$APP_DIR/bookings-checked"
+    list=$("$RCLONE" lsf "$DEST/$CHECKS_FOLDER" --files-only --contimeout 15s --timeout 30s 2>/dev/null) || list=""   # (no folder yet: made below)
+    if printf '%s\n' "$list" | grep -qxF 'Bookings.txt'; then
+        "$RCLONE" cat "$DEST/$CHECKS_FOLDER/Bookings.txt" --contimeout 15s --timeout 30s > "$APP_DIR/bookings.new" 2>/dev/null &&
+            [ -s "$APP_DIR/bookings.new" ] && mv -f "$APP_DIR/bookings.new" "$APP_DIR/bookings.txt"
+        rm -f "$APP_DIR/bookings.new"
+    elif printf '%s\n' "# Bookings: the cloud writes the booked live slots here (from bloxgroup), and this Mac uploads only" \
+             "# recordings that overlap one. Until it has, nothing uploads." |
+         "$RCLONE" rcat "$DEST/$CHECKS_FOLDER/Bookings.txt" --contimeout 15s --timeout 30s >/dev/null 2>&1; then
+        log "Made \"$CHECKS_FOLDER/Bookings.txt\" in Drive, for the cloud to fill with the booked slots."
+    fi
+}
+bookings_written() {   # when the cloud wrote the list (seconds), from its first line
+    local w
+    w=$(head -n 1 "$APP_DIR/bookings.txt" 2>/dev/null | sed -n 's/^# Bookings from bloxgroup, written \([0-9T:Z-]*\).*/\1/p')
+    [ -n "$w" ] && iso_epoch "$w"
+}
+bookings_fresh() {   # a list written in the last BOOKINGS_STALE_MIN minutes (and not from the future)?
+    local w t
+    [ "$BOOKINGS" = on ] || return 0
+    w=$(bookings_written); t=$(date +%s)
+    [ -n "$w" ] && [ $(( t - w )) -lt $(( BOOKINGS_STALE_MIN * 60 )) ] && [ "$w" -le $(( t + 600 )) ]
+}
+is_booked() {   # recording: does it (first byte -> last write) overlap a booked slot?
+    local s e a b room as be
+    [ "$BOOKINGS" = on ] || return 0
+    s=$(btime "$1"); e=$(mtime "$1")
+    while read -r a b room; do
+        case "$a" in ""|"#"*) continue ;; esac
+        if [ -n "$BOOKING_ROOMS" ]; then case " $BOOKING_ROOMS " in *" $room "*) ;; *) continue ;; esac; fi
+        as=$(iso_epoch "$a"); be=$(iso_epoch "$b")
+        [ -n "$as" ] && [ -n "$be" ] || continue
+        if [ "$s" -lt "$be" ] && [ "$e" -gt "$as" ]; then return 0; fi
+    done < "$APP_DIR/bookings.txt" 2>/dev/null
+    return 1
+}
+pending_all() {   # what waits in "Ready to upload" (only what finished since uploads were last switched on)
+    if [ -f "$APP_DIR/uploads-on-since" ]; then find "$READY" -type f ! -name '.*' -newer "$APP_DIR/uploads-on-since" 2>/dev/null
+    else find "$READY" -type f ! -name '.*' 2>/dev/null; fi
+}
+not_booked() {   # those that wait but are not booked (only known with a fresh list)
+    bookings_fresh || return 0
+    pending_all | while IFS= read -r f; do is_booked "$f" || echo "$f"; done
 }
 got_name() {   # base [answer file]: a name has come back? Saved at once (kept even if the window then fails or hangs)
     local base=$1 ans=${2:-$1.answer} n
@@ -1555,6 +1651,7 @@ apply_signin() {   # between uploads: the new sign-in replaces the old one, chec
 }
 maybe_ask_signin() {   # once the keys are here and it isn't switched yet: ask (not during a live; every 2 hours, or on wake)
     local t
+    [ "$ON_SCREEN" = on ] || return 0
     own_app_keys && is_remote || return 0
     if on_own_app; then return 0; fi
     [ ! -f "$APP_DIR/signin-ready" ] || return 0
@@ -1597,7 +1694,12 @@ apply_signin
 maybe_ask_signin
 rescue_moved
 
-pending() { find "$READY" -type f ! -name '.*' 2>/dev/null; }
+read_bookings
+BOOK_FRESH=""; if [ "$BOOKINGS" = on ] && bookings_fresh; then BOOK_FRESH=1; fi
+pending() {   # what goes up: new recordings, and with a fresh bookings list only the booked ones (with none: all, held below)
+    if [ -n "$BOOK_FRESH" ]; then pending_all | while IFS= read -r f; do is_booked "$f" && echo "$f"; done
+    else pending_all; fi
+}
 label() { pending | while IFS= read -r f; do basename "$f"; done | paste -sd ',' - | sed 's/,/, /g'; }
 waiting=$(pending | grep -c . || true)
 echo "$waiting" > "$APP_DIR/waiting-count"
@@ -1661,6 +1763,17 @@ waiting=$(pending | grep -c . || true)
 FILES_LABEL=$(label)
 send_presenters   # (after any renaming above)
 
+# No fresh bookings list: nothing goes up on a guess. It waits, and tries again with the next list.
+if [ "$BOOKINGS" = on ] && [ -z "$BOOK_FRESH" ]; then
+    if [ "$(cat "$APP_DIR/bookings-noted" 2>/dev/null)" != "$waiting" ]; then
+        log "Waiting for bookings: no fresh list from the cloud, so $(plural "$waiting" "recording waits" "recordings wait") on this Mac."
+        echo "$waiting" > "$APP_DIR/bookings-noted"
+    fi
+    NOW_LINE="Waiting for bookings: $(plural "$waiting" "recording waits" "recordings wait") on this Mac"
+    status_retry 0
+    status_if_due; exit 0
+fi
+rm -f "$APP_DIR/bookings-noted"
 # Only what fits in Google Drive, oldest first, one at a time.
 free=""
 if is_remote; then
@@ -1746,6 +1859,19 @@ start_upload() {   # the next rclone: the whole file, or the next part; sets rcl
     fi
     rclone_pid=$!
     if command -v caffeinate >/dev/null 2>&1; then caffeinate -ims -w "$rclone_pid" & fi   # no sleeping mid-upload
+    rm -f "$APP_DIR/guard-held"
+    if [ "$LIVE_UPLOAD" != on ]; then live_guard "$rclone_pid" </dev/null >/dev/null 2>&1 & fi
+}
+# A live starting mid-upload: the upload is held within seconds, whatever this run is busy with (2 Dec: the run only
+# saw the live 11 minutes in). The run below then takes over: it waits, and carries on once the live has ended.
+live_guard() {   # rclone's pid
+    while kill -0 "$1" 2>/dev/null; do
+        if [ -n "$(live_studio_videos | head -n 1)" ]; then
+            kill -STOP "$1" 2>/dev/null && touch "$APP_DIR/guard-held" && log "A live started: the upload is held at once (it carries on after the live)."
+            return 0
+        fi
+        sleep "${SALSABEEL_UPLOADER_GUARD_EVERY:-10}"
+    done
 }
 part_landed() {   # the part just sent: in Drive with its size and md5?
     "$RCLONE" lsf "$PDIR" --files-only --format psh --hash MD5 --separator ';' --contimeout 15s --timeout 60s 2>/dev/null |
@@ -1817,7 +1943,9 @@ while kill -0 "$rclone_pid" 2>/dev/null; do
     fi
     clear_copied; empty_bin   # during long (live) uploads too: only API calls (each checks its own timer)
     if [ $((ticks % 8)) -eq 0 ]; then
-        if [ "$mode" = full ] && recording_now; then   # a live has started: slow down (or wait), never start again
+        if [ "$mode" = full ] && [ -f "$APP_DIR/guard-held" ] && ! recording_now; then   # held for a live that is already over
+            rm -f "$APP_DIR/guard-held"; kill -CONT "$rclone_pid" 2>/dev/null; log "The live has ended: the upload carries on."
+        elif [ "$mode" = full ] && recording_now; then   # a live has started: slow down (or wait), never start again
             line_sample $(( sent - full_b )) $(( now_s - full_t ))
             if [ "$LIVE_UPLOAD" = on ] && set_cap "$(cap_min)" "a live started"; then   # (rclone answers only while running)
                 kill -STOP "$rclone_pid" 2>/dev/null; measure_line; kill -CONT "$rclone_pid" 2>/dev/null
@@ -1838,7 +1966,7 @@ while kill -0 "$rclone_pid" 2>/dev/null; do
                 status_paused; now_live "$waiting"
             fi
         elif [ "$mode" = live ] && ! recording_now; then   # the live has ended: full speed at once
-            kill -CONT "$rclone_pid" 2>/dev/null; held=""
+            kill -CONT "$rclone_pid" 2>/dev/null; held=""; rm -f "$APP_DIR/guard-held"
             if rc_bwlimit "$(full_rate)"; then :
             elif [ "$USR2" = on ] && kill -USR2 "$rclone_pid" 2>/dev/null; then USR2=off   # (by signal)
             else log "Its speed could not be raised; it carries on at the speed it had."; fi
