@@ -19,6 +19,9 @@ export SALSABEEL_UPLOADER_TEMPLATE="$PWD/status-page.html"
 export HOME="$ROOT/home"                          # its backup copy and background job file stay in the test folder
 export SALSABEEL_UPLOADER_RECORDER="fakerec$$x"  # only the test's pretend LIVE Studio counts, never the real one
 export SALSABEEL_UPLOADER_ALL_OFF=off           # (switched off by default since 2 Dec; one check below tests that)
+export SALSABEEL_UPLOADER_ON_SCREEN=on          # (nothing on screen by default since 16 Dec; checks below test that)
+export SALSABEEL_UPLOADER_ONLY_NEW=off          # (only new recordings by default since 16 Dec; checks below test that)
+export SALSABEEL_UPLOADER_BOOKINGS=off          # (booked recordings only by default since 16 Dec; checks below test that)
 export SALSABEEL_UPLOADER_MIN_LIVE_MB=0           # the test videos are tiny; one check below sets a size
 export SALSABEEL_UPLOADER_NO_WATCH=1                 # the live watcher off, except where it is tested
 printf '#!/bin/bash\necho "$*" >> "%s"\n' "$ROOT/launchctl-calls" > "$ROOT/fake-launchctl"; chmod +x "$ROOT/fake-launchctl"
@@ -381,6 +384,21 @@ start_live() {   # a pretend LIVE Studio, recording to $REC/on_air.mp4
     bash "$ROOT/fakerec$$x/rec" & recpid=$!; sleep 1
 }
 stop_live() { kill "$recpid"; wait "$recpid" 2>/dev/null; }
+# A live starting mid-upload is caught within seconds, even while the run is busy elsewhere (2 Dec: 11 minutes late)
+head -c 4096 /dev/zero > "$REC/guarded.mp4"; ago "$REC/guarded.mp4" 10; : > "$ROOT/test.log"
+printf 'WATCH_DIR=%q\nDEST=%q\nRCLONE=%q\nUPDATE_URL=""\nLIVE_UPLOAD=off\n' "$REC" "$DRIVE" "$ROOT/slow-rclone" > "$ROOT/app/config.sh"
+SALSABEEL_UPLOADER_GUARD_EVERY=1 bash "$ROOT/app/upload-lives.sh" & up=$!
+for i in $(seq 1 20); do grep -q "^.*  Uploading " "$ROOT/test.log" && break; sleep 1; done
+start_live; t0=$(date +%s)
+for i in $(seq 1 20); do grep -q "the upload is held at once" "$ROOT/test.log" && break; sleep 1; done
+check "a live starting mid-upload holds the upload within seconds (no waiting for the run's next check)" \
+      'grep -q "A live started: the upload is held at once" "$ROOT/test.log" && [ $(( $(date +%s) - t0 )) -le 6 ] && ps -axo stat=,args= | grep -F "$ROOT/slow-rclone move" | grep -v grep | grep -q "^ *T"'
+stop_live; ago "$REC/on_air.mp4" 10; mv "$REC/on_air.mp4" "$ROOT/on_air_done.mp4"
+for i in $(seq 1 180); do kill -0 "$up" 2>/dev/null || break; sleep 1; done
+check "... and after the live the same upload carries on and finishes" \
+      '! kill -0 "$up" 2>/dev/null && [ "$(count "$REC/Ready to upload" "*.mp4")" = 0 ] && [ ! -f "$ROOT/app/guard-held" ]'
+kill "$up" 2>/dev/null; rm -f "$ROOT/on_air_done.mp4"; setup "$DRIVE"
+
 LIVE7="$REC/Ready to upload/Salsabeel live 2026-11-07 18-02.mp4"
 start_live; opened_before=$(opened); : > "$ROOT/test.log"
 head -c 2500000 /dev/urandom > "$LIVE7"
@@ -1113,6 +1131,55 @@ check "the note has LIVE Studio's sound settings (from its own files), and nothi
       'grep -q "^LIVE Studio sound: .*\"audioCaptureMode\":\"desktopAndMic\"" "$NOTE" && grep -q "\"micVolume\":80" "$NOTE" && ! grep -q "theme" "$NOTE"'
 rm -rf "$HOME/Library/Application Support/TikTok LIVE Studio" "$ROOT/app/live-studio-sound"
 
+# Uploads on again (16 Dec): nothing on screen, and only recordings that finish from now on
+D2="$ROOT/Drive on/Salsabeel lives"; mkdir -p "$D2"; rm -f "$ROOT/app/uploads-on-since"; : > "$ROOT/notified"
+printf '#!/bin/bash\necho "$1" >> "%s"\n' "$ROOT/notified" > "$ROOT/fake-notify2"; chmod +x "$ROOT/fake-notify2"
+head -c 4096 /dev/zero > "$REC/on_old.mp4"; ago "$REC/on_old.mp4" 600
+mkdir -p "$REC/Ready to upload"; head -c 4096 /dev/zero > "$REC/Ready to upload/Salsabeel live 2026-11-27 12-04.mp4"; ago "$REC/Ready to upload/Salsabeel live 2026-11-27 12-04.mp4" 9000
+echo '<plist/>' > "$HOME/Library/LaunchAgents/com.salsabeel.clock-in.plist"
+( exec -a "osascript -l JavaScript -e ObjC.import(Cocoa) Salsabeel" sleep 300 ) & onwin=$!
+setup "$D2"; opened_before=$(opened)
+env -u SALSABEEL_UPLOADER_ON_SCREEN -u SALSABEEL_UPLOADER_ONLY_NEW SALSABEEL_UPLOADER_NOTIFY="$ROOT/fake-notify2" bash "$ROOT/app/upload-lives.sh"; sleep 1
+check "uploads on: it notes the time, and older recordings stay on the Mac, untouched" \
+      '[ -f "$ROOT/app/uploads-on-since" ] && [ -f "$REC/on_old.mp4" ] && [ -f "$REC/Ready to upload/Salsabeel live 2026-11-27 12-04.mp4" ] && [ "$(count "$D2" "*.mp4")" = 0 ] && grep -q "Uploads are on: only recordings that finish from now on" "$ROOT/test.log"'
+check "... the Clock in helper and any old window are gone" '[ ! -f "$HOME/Library/LaunchAgents/com.salsabeel.clock-in.plist" ] && ! kill -0 "$onwin" 2>/dev/null'
+agos "$ROOT/app/uploads-on-since" 1800
+head -c 4096 /dev/zero > "$REC/on_new.mp4"; ago "$REC/on_new.mp4" 10
+env -u SALSABEEL_UPLOADER_ON_SCREEN -u SALSABEEL_UPLOADER_ONLY_NEW SALSABEEL_UPLOADER_NOTIFY="$ROOT/fake-notify2" bash "$ROOT/app/upload-lives.sh"
+check "... a recording that finishes after that goes up, with the date-and-time name" \
+      '[ "$(count "$D2" "Salsabeel live ????-??-?? ??-??.mp4")" = 1 ] && [ ! -e "$REC/on_new.mp4" ] && [ ! -e "$D2/Salsabeel live 2026-11-27 12-04.mp4" ] && [ -f "$REC/on_old.mp4" ]'
+check "... and nothing shows on screen: no status page, no notification" '[ "$(opened)" = "$opened_before" ] && [ ! -s "$ROOT/notified" ]'
+check "... the note says uploads are on, how many older ones wait, and that nothing shows" \
+      'grep -q "^Uploads on since: .*older recordings left on this Mac: 2$" "$D2/Uploader checks/Mac status.txt" && grep -q "^On screen: *nothing" "$D2/Uploader checks/Mac status.txt"'
+rm -f "$REC/on_old.mp4" "$REC/Ready to upload/Salsabeel live 2026-11-27 12-04.mp4" "$ROOT/app/uploads-on-since"
+
+# Booked only (16 Dec, Brandon: not when "a shift is set to free"): a recording goes up only if it overlaps a booked slot
+iso() { if [ "$(uname)" = "Darwin" ]; then date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; else date -u -d "@$1" +%Y-%m-%dT%H:%M:%SZ; fi; }
+D3="$ROOT/Drive booked/Salsabeel lives"; mkdir -p "$D3" "$REC/Ready to upload"; rm -f "$ROOT/app/bookings.txt" "$ROOT/app/bookings-checked" "$ROOT/app/bookings-noted"
+BK_YES="$REC/Ready to upload/Salsabeel live 2026-12-17 14-00.mp4"; BK_NO="$REC/Ready to upload/Salsabeel live 2026-12-17 09-00.mp4"
+head -c 4096 /dev/zero > "$BK_YES"; ago "$BK_YES" 10; head -c 4096 /dev/zero > "$BK_NO"; ago "$BK_NO" 300
+setup "$D3"; t=$(date +%s); rm -f "$ROOT/app/status-sent" "$ROOT/app/rate-wait" "$ROOT/app/refused"
+SALSABEEL_UPLOADER_BOOKINGS=on bash "$ROOT/app/upload-lives.sh"
+check "booked only: with no bookings list yet nothing goes up, and the Mac makes the file for the cloud" \
+      '[ "$(count "$D3" "*.mp4")" = 0 ] && [ -f "$D3/Uploader checks/Bookings.txt" ] && grep -q "Waiting for bookings" "$ROOT/test.log" && grep -q "^Bookings: *waiting for a fresh list" "$D3/Uploader checks/Mac status.txt"'
+printf '# Bookings from bloxgroup, written %s\n%s %s salsabeel\n' "$(iso "$t")" "$(iso $(( t - 1800 )))" "$(iso $(( t + 3600 )))" > "$D3/Uploader checks/Bookings.txt"
+rm -f "$ROOT/app/bookings-checked" "$ROOT/app/status-sent"
+SALSABEEL_UPLOADER_BOOKINGS=on bash "$ROOT/app/upload-lives.sh"; SALSABEEL_UPLOADER_BOOKINGS=on bash "$ROOT/app/upload-lives.sh"
+check "... with a fresh list the booked recording goes up, and one outside every slot stays on the Mac" \
+      '[ -e "$D3/Salsabeel live 2026-12-17 14-00.mp4" ] && [ ! -e "$D3/Salsabeel live 2026-12-17 09-00.mp4" ] && [ -f "$BK_NO" ]'
+check "... the note counts the one not booked, by name" \
+      'grep -q "^Not booked, left on the Mac: 1 (newest: Salsabeel live 2026-12-17 09-00.mp4)" "$D3/Uploader checks/Mac status.txt"'
+printf '# Bookings from bloxgroup, written %s\n%s %s salsabeel\n' "$(iso $(( t - 7200 )))" "$(iso $(( t - 20000 )))" "$(iso $(( t + 3600 )))" > "$D3/Uploader checks/Bookings.txt"
+rm -f "$ROOT/app/bookings-checked"
+SALSABEEL_UPLOADER_BOOKINGS=on bash "$ROOT/app/upload-lives.sh"
+check "... a list older than 30 minutes is not trusted, even if it would book it: it waits" \
+      '[ ! -e "$D3/Salsabeel live 2026-12-17 09-00.mp4" ] && [ -f "$BK_NO" ]'
+printf '# Bookings from bloxgroup, written %s\n%s %s salsabeel\n' "$(iso "$(date +%s)")" "$(iso $(( t - 20000 )))" "$(iso $(( t + 3600 )))" > "$D3/Uploader checks/Bookings.txt"
+rm -f "$ROOT/app/bookings-checked"
+SALSABEEL_UPLOADER_BOOKINGS=on bash "$ROOT/app/upload-lives.sh"
+check "... and once a fresh list books it, it goes up" '[ -e "$D3/Salsabeel live 2026-12-17 09-00.mp4" ] && [ ! -e "$BK_NO" ]'
+rm -f "$ROOT/app/bookings.txt" "$ROOT/app/bookings-checked"
+
 # Switched off (2 Dec): the helper goes, every window the uploader started closes, any upload stops, nothing is sent
 echo '<plist/>' > "$HOME/Library/LaunchAgents/com.salsabeel.clock-in.plist"; : > "$ROOT/launchctl-calls"
 ( exec -a "osascript -l JavaScript -e ObjC.import(Cocoa) Salsabeel" sleep 300 ) & offwin=$!
@@ -1122,7 +1189,7 @@ setup "$DRIVE"; mkdir -p "$REC"; head -c 2048 /dev/urandom > "$REC/Record_off.mp
 SALSABEEL_UPLOADER_ALL_OFF=on bash "$ROOT/app/upload-lives.sh"; offrc=$?; sleep 1
 check "switched off: the run ends quietly (exit 0)" '[ "$offrc" = 0 ]'
 check "... the Clock in helper is stopped and its job file removed" \
-      '[ ! -f "$HOME/Library/LaunchAgents/com.salsabeel.clock-in.plist" ] && grep -q "bootout gui/.*/com.salsabeel.clock-in" "$ROOT/launchctl-calls" && grep -q "Switched off: the \"Clock in\" helper is stopped" "$ROOT/test.log"'
+      '[ ! -f "$HOME/Library/LaunchAgents/com.salsabeel.clock-in.plist" ] && grep -q "bootout gui/.*/com.salsabeel.clock-in" "$ROOT/launchctl-calls" && grep -q "The \"Clock in\" helper is stopped and removed" "$ROOT/test.log"'
 check "... the uploader's own windows are closed, but no one else's" '! kill -0 "$offwin" 2>/dev/null && kill -0 "$otherosa" 2>/dev/null'
 check "... an upload under way is stopped" '! kill -0 "$fakeup" 2>/dev/null && grep -q "Switched off: the upload under way is stopped" "$ROOT/test.log"'
 check "... nothing is uploaded, and the recording stays on the Mac" '[ ! -e "$DRIVE/Record_off.mp4" ] && [ -f "$REC/Record_off.mp4" ]'
