@@ -100,9 +100,10 @@ CHECKS_FOLDER="Uploader checks"
 # "Who are you?": when a live starts, a button per presenter; one click saves it (on this Mac's screen only).
 # The names come from "Uploader checks/Presenters.txt" in Drive (the cloud fills it; never from the update repo).
 # The answer goes next to the live in Drive as "<recording>.presenters.txt", one name per line.
-ALL_OFF="${SALSABEEL_UPLOADER_ALL_OFF:-off}"  # on: no "Clock in", no windows, no pop-ups, no uploads; only the update check
+ALL_OFF="${SALSABEEL_UPLOADER_ALL_OFF:-on}"   # on: no "Clock in", no windows, no pop-ups, no uploads; only the update check
                                #   (and a short note to Drive, hourly) still runs, so it can be turned back on from here.
-                               #   (On 2 Dec to 16 Dec, after pop-ups covered a live; off again for testing on 17 Dec.)
+                               #   (On 2 Dec to 16 Dec, after pop-ups covered a live; off for testing 17-18 Dec; on again
+                               #   18 Dec, Brandon: "put this on hold now we know if works" / "Pause both".)
 ON_SCREEN="${SALSABEEL_UPLOADER_ON_SCREEN:-off}"  # off (16 Dec, Main): nothing ever shows on this Mac's screen during
                                #   or after a live: no status page, no notifications, no sign-in or "Clock in" window.
                                #   Bookings in the bloxgroup app replace "Clock in".
@@ -586,6 +587,9 @@ send_status() {
         fi
         echo "Backup copy:        $( [ -f "$BACKUP/upload-lives.sh" ] && echo "yes, in $BACKUP" || echo "not yet")"
         echo "Free on the Mac:    $(df -h "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')"
+        low_kb=$(( ${SALSABEEL_UPLOADER_LOW_GB:-60} * 1048576 )); free_kb=$(df -k "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
+        if [ -n "$free_kb" ] && [ "$free_kb" -lt "$low_kb" ] 2>/dev/null; then echo "Low space:          yes (under ${SALSABEEL_UPLOADER_LOW_GB:-60} GB: about 3 days of lives)"
+        else echo "Low space:          no"; fi
         echo "Google Drive space:"
         echo "${drive:-  (not available)}"
         echo
@@ -859,10 +863,10 @@ no_windows() {   # the "Clock in" helper gone, and no window of this uploader's 
     for f in signin.pid; do
         old=$(cat "$APP_DIR/$f" 2>/dev/null); if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then kill "$old" 2>/dev/null; fi; rm -f "$APP_DIR/$f"
     done
-    if [ "${1:-}" != --clock-in-helper ]; then pkill -f -- '--clock-in-helper' >/dev/null 2>&1; fi   # (old helpers too)
-    if pgrep -f 'osascript.*(ObjC\.import|Clock in)' >/dev/null 2>&1; then
-        pkill -f 'osascript.*(ObjC\.import|Clock in)' >/dev/null 2>&1; sleep 1
-        pkill -9 -f 'osascript.*(ObjC\.import|Clock in)' >/dev/null 2>&1
+    if [ "${1:-}" != --clock-in-helper ]; then pkill -f -- '^[^ ]*bash .*upload-lives\.sh --clock-in-helper' >/dev/null 2>&1; fi   # (old helpers too)
+    if pgrep -f '^[^ ]*osascript .*(ObjC\.import|Clock in)' >/dev/null 2>&1; then
+        pkill -f '^[^ ]*osascript .*(ObjC\.import|Clock in)' >/dev/null 2>&1; sleep 1
+        pkill -9 -f '^[^ ]*osascript .*(ObjC\.import|Clock in)' >/dev/null 2>&1
         log "Closed the uploader's windows still open (Clock in, sign-in)."
     fi
     rm -rf "$APP_DIR/standby"
