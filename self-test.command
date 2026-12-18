@@ -464,7 +464,7 @@ kill "$up" 2>/dev/null
 
 # Fast back-off: one bad reading halves, two drop to 1.5, three pause; the baseline is only measured while nothing is sent
 : > "$ROOT/test.log"; echo 20000 > "$ROOT/app/line-speeds"; rm -f "$ROOT/app/line-learned"
-head -c 6000000 /dev/urandom > "$LIVE7"
+head -c 10000000 /dev/urandom > "$LIVE7"   # (big enough to be mid-upload at the pause, even with newer rclone's bursts)
 printf '20 0\n20 0\n60 0\n20 0\n20 0\n75 0\n75 0\n20 3\n20 0\n' > "$ROOT/ping-seq"   # 60 = only 40 ms worse: still fine
 trickle_setup 'LIVE_RAMP_SECONDS=1
 LIVE_GUARD_EVERY=1
