@@ -1212,6 +1212,19 @@ SALSABEEL_UPLOADER_BOOKINGS=on bash "$ROOT/app/upload-lives.sh"
 check "... and once a fresh list books it, it goes up" '[ -e "$D3/Salsabeel live 2026-12-17 09-00.mp4" ] && [ ! -e "$BK_NO" ]'
 rm -f "$ROOT/app/bookings.txt" "$ROOT/app/bookings-checked"
 
+# A second room (18 Dec, Brandon: the Reef room's laptop): its own names and bookings, never Salsabeel's
+D4="$ROOT/Drive reef/Reef lives"; mkdir -p "$D4/Uploader checks" "$REC/Ready to upload"; rm -f "$ROOT/app/bookings.txt" "$ROOT/app/bookings-checked" "$ROOT/app/status-sent"
+head -c 4096 /dev/zero > "$REC/reef_rec.mp4"; ago "$REC/reef_rec.mp4" 10; t=$(date +%s)
+printf '# Bookings from bloxgroup, written %s\n%s %s salsabeel\n' "$(iso "$t")" "$(iso $(( t - 3600 )))" "$(iso $(( t + 3600 )))" > "$D4/Uploader checks/Bookings.txt"
+setup "$D4" 'ROOM=reef'
+SALSABEEL_UPLOADER_BOOKINGS=on bash "$ROOT/app/upload-lives.sh"
+check "room Reef: its recordings are named \"Reef live …\", and a slot for the other room doesn't count" \
+      '[ "$(count "$REC/Ready to upload" "Reef live ????-??-?? ??-??.mp4")" = 1 ] && [ "$(count "$D4" "*.mp4")" = 0 ] && grep -q "^Room: *reef (Drive folder: .*Reef lives)" "$D4/Uploader checks/Mac status.txt"'
+printf '# Bookings from bloxgroup, written %s\n%s %s reef\n' "$(iso "$t")" "$(iso $(( t - 3600 )))" "$(iso $(( t + 3600 )))" > "$D4/Uploader checks/Bookings.txt"
+rm -f "$ROOT/app/bookings-checked"; SALSABEEL_UPLOADER_BOOKINGS=on bash "$ROOT/app/upload-lives.sh"
+check "... a Reef slot does, and it goes to its own folder" '[ "$(count "$D4" "Reef live ????-??-?? ??-??.mp4")" = 1 ] && [ "$(count "$REC/Ready to upload" "*.mp4")" = 0 ]'
+rm -f "$ROOT/app/bookings.txt" "$ROOT/app/bookings-checked"; setup "$DRIVE"
+
 # Switched off (2 Dec): the helper goes, every window the uploader started closes, any upload stops, nothing is sent
 echo '<plist/>' > "$HOME/Library/LaunchAgents/com.salsabeel.clock-in.plist"; : > "$ROOT/launchctl-calls"
 ( exec -a "osascript -l JavaScript -e ObjC.import(Cocoa) Salsabeel" sleep 300 ) & offwin=$!
