@@ -1904,7 +1904,8 @@ if [ -n "$LIVE" ]; then
     fi
     mode=live
 else
-    log "Uploading $(head -n 1 "$APP_DIR/to-upload" | sed 's#.*/##') ($(( total / 1048576 )) MB) to $DEST$([ -n "$PARTS" ] && echo ", in parts")"
+    up_rel=$(head -n 1 "$APP_DIR/to-upload"); up_to=$DEST; case "$up_rel" in */*) up_to="$DEST/${up_rel%/*}" ;; esac   # (the real folder: 18 Dec)
+    log "Uploading ${up_rel##*/} ($(( total / 1048576 )) MB) to $up_to$([ -n "$PARTS" ] && echo ", in parts")"
     mode=full
 fi
 started=$(date +%s)
@@ -2097,7 +2098,7 @@ if [ -n "$paused" ]; then
     status_paused
     now_live "$left"
 elif [ -n "$ok" ]; then
-    log "Uploaded to $DEST"
+    log "Uploaded to ${up_to:-$DEST}"
     rm -f "$APP_DIR/rate-wait" "$APP_DIR/refused"   # Drive is happy again
     if [ -n "$PARTS" ]; then total=$FSIZE; fi
     if [ "$mode" = full ]; then line_sample $(( total - full_b )) $(( $(date +%s) - full_t )); fi   # the line's speed

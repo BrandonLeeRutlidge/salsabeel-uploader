@@ -1192,7 +1192,7 @@ SHORT="$REC/Ready to upload/Uploader checks/Short recordings/Short recording 202
 head -c 4096 /dev/zero > "$SHORT"; ago "$SHORT" 300
 SALSABEEL_UPLOADER_BOOKINGS=on bash "$ROOT/app/upload-lives.sh"
 check "... but a short test recording (the fixer's) still goes up, to Uploader checks, while lives wait for bookings" \
-      '[ -e "$D3/Uploader checks/Short recordings/Short recording 2026-12-17 09-30.mp4" ] && [ -f "$BK_YES" ] && [ -f "$BK_NO" ] && grep -q "Waiting for bookings: no fresh list from the cloud, so 2 recordings wait" "$ROOT/test.log"'
+      'grep -q "Uploading Short recording 2026-12-17 09-30.mp4 (0 MB) to .*/Uploader checks/Short recordings$" "$ROOT/test.log" && [ -e "$D3/Uploader checks/Short recordings/Short recording 2026-12-17 09-30.mp4" ] && [ -f "$BK_YES" ] && [ -f "$BK_NO" ] && grep -q "Waiting for bookings: no fresh list from the cloud, so 2 recordings wait" "$ROOT/test.log"'
 printf '# Bookings from bloxgroup, written %s\n%s %s salsabeel\n' "$(iso "$t")" "$(iso $(( t - 1800 )))" "$(iso $(( t + 3600 )))" > "$D3/Uploader checks/Bookings.txt"
 rm -f "$ROOT/app/bookings-checked" "$ROOT/app/status-sent"
 SALSABEEL_UPLOADER_BOOKINGS=on bash "$ROOT/app/upload-lives.sh"; SALSABEEL_UPLOADER_BOOKINGS=on bash "$ROOT/app/upload-lives.sh"
