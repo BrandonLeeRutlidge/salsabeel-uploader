@@ -1055,7 +1055,10 @@ pending_all() {   # what waits in "Ready to upload" (only what finished since up
 }
 not_booked() {   # those that wait but are not booked (only known with a fresh list)
     bookings_fresh || return 0
-    pending_all | while IFS= read -r f; do is_booked "$f" || echo "$f"; done
+    pending_all | while IFS= read -r f; do
+        case "$f" in "$READY/$CHECKS_FOLDER"/*) continue ;; esac   # (test recordings go up whatever the bookings)
+        is_booked "$f" || echo "$f"
+    done
 }
 got_name() {   # base [answer file]: a name has come back? Saved at once (kept even if the window then fails or hangs)
     local base=$1 ans=${2:-$1.answer} n
@@ -1696,14 +1699,30 @@ rescue_moved
 
 read_bookings
 BOOK_FRESH=""; if [ "$BOOKINGS" = on ] && bookings_fresh; then BOOK_FRESH=1; fi
-pending() {   # what goes up: new recordings, and with a fresh bookings list only the booked ones (with none: all, held below)
-    if [ -n "$BOOK_FRESH" ]; then pending_all | while IFS= read -r f; do is_booked "$f" && echo "$f"; done
-    else pending_all; fi
+pending() {   # what goes up: short test recordings always (to Uploader checks, never clipped); lives only when a fresh
+    pending_all | while IFS= read -r f; do   # bookings list books them (with no fresh list they wait, see below)
+        case "$f" in "$READY/$CHECKS_FOLDER"/*) echo "$f"; continue ;; esac
+        if [ "$BOOKINGS" != on ] || { [ -n "$BOOK_FRESH" ] && is_booked "$f"; }; then echo "$f"; fi
+    done
 }
+held_for_bookings() {   # lives waiting only because there is no fresh bookings list
+    [ "$BOOKINGS" = on ] && [ -z "$BOOK_FRESH" ] || return 0
+    pending_all | while IFS= read -r f; do case "$f" in "$READY/$CHECKS_FOLDER"/*) ;; *) echo "$f" ;; esac; done
+}
+HELD=$(held_for_bookings | grep -c . || true)
+if [ "$HELD" -gt 0 ]; then   # nothing goes up on a guess: it waits, and tries again with the next list
+    if [ "$(cat "$APP_DIR/bookings-noted" 2>/dev/null)" != "$HELD" ]; then
+        log "Waiting for bookings: no fresh list from the cloud, so $(plural "$HELD" "recording waits" "recordings wait") on this Mac."
+        echo "$HELD" > "$APP_DIR/bookings-noted"
+    fi
+else
+    rm -f "$APP_DIR/bookings-noted"
+fi
 label() { pending | while IFS= read -r f; do basename "$f"; done | paste -sd ',' - | sed 's/,/, /g'; }
 waiting=$(pending | grep -c . || true)
 echo "$waiting" > "$APP_DIR/waiting-count"
 if [ "$waiting" -eq 0 ]; then
+    if [ "$HELD" -gt 0 ]; then NOW_LINE="Waiting for bookings: $(plural "$HELD" "recording waits" "recordings wait") on this Mac"; fi
     if recording_now; then NOW_LINE="A live is on: nothing waits to upload"; BUSY=1; fi
     send_presenters
     status_if_due; exit 0
@@ -1763,17 +1782,6 @@ waiting=$(pending | grep -c . || true)
 FILES_LABEL=$(label)
 send_presenters   # (after any renaming above)
 
-# No fresh bookings list: nothing goes up on a guess. It waits, and tries again with the next list.
-if [ "$BOOKINGS" = on ] && [ -z "$BOOK_FRESH" ]; then
-    if [ "$(cat "$APP_DIR/bookings-noted" 2>/dev/null)" != "$waiting" ]; then
-        log "Waiting for bookings: no fresh list from the cloud, so $(plural "$waiting" "recording waits" "recordings wait") on this Mac."
-        echo "$waiting" > "$APP_DIR/bookings-noted"
-    fi
-    NOW_LINE="Waiting for bookings: $(plural "$waiting" "recording waits" "recordings wait") on this Mac"
-    status_retry 0
-    status_if_due; exit 0
-fi
-rm -f "$APP_DIR/bookings-noted"
 # Only what fits in Google Drive, oldest first, one at a time.
 free=""
 if is_remote; then
