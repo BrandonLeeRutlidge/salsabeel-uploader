@@ -1238,7 +1238,11 @@ check "... the Clock in helper is stopped and its job file removed" \
 check "... the uploader's own windows are closed, but no one else's" '! kill -0 "$offwin" 2>/dev/null && kill -0 "$otherosa" 2>/dev/null'
 check "... an upload under way is stopped" '! kill -0 "$fakeup" 2>/dev/null && grep -q "Switched off: the upload under way is stopped" "$ROOT/test.log"'
 check "... nothing is uploaded, and the recording stays on the Mac" '[ ! -e "$DRIVE/Record_off.mp4" ] && [ -f "$REC/Record_off.mp4" ]'
-check "... the note says it is switched off, with the osascript count" 'grep -q "^Switched off: *yes: .*osascript running: [0-9]" "$NOTE"'
+check "... the note says it is switched off, with the osascript count and the Mac's free space" 'grep -q "^Switched off: *yes: .*osascript running: [0-9]" "$NOTE" && grep -q "^Free on the Mac: *[0-9]" "$NOTE"'
+check "the note says \"Low space: no\" with plenty free, and \"Low space: yes\" under the limit (18 Dec: 60 GB)" \
+      'SALSABEEL_UPLOADER_LOW_GB=0 bash "$ROOT/app/upload-lives.sh" --status-now && grep -q "^Low space: *no$" "$NOTE" && SALSABEEL_UPLOADER_LOW_GB=999999 bash "$ROOT/app/upload-lives.sh" --status-now && grep -q "^Low space: *yes" "$NOTE"'
+check "shipped switched off (18 Dec, Brandon: \"Pause both\"): nothing uploads until it's turned back on" \
+      'grep -qxF "ALL_OFF=\"\${SALSABEEL_UPLOADER_ALL_OFF:-on}\"   # on: no \"Clock in\", no windows, no pop-ups, no uploads; only the update check" "$ROOT/app/upload-lives.sh"'
 kill "$otherosa" 2>/dev/null; rm -f "$REC/Record_off.mp4" "$ROOT/app/running.pid"
 
 check "nothing in this test can show on screen or play a sound (no osascript, afplay, open or say to reach)" \
