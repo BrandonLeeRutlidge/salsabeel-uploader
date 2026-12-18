@@ -14,6 +14,23 @@ trap 'rm -rf "$ROOT"' EXIT
 REC="$ROOT/Recordings"
 DRIVE="$ROOT/Google Drive/Salsabeel lives"
 mkdir -p "$REC" "$DRIVE" "$ROOT/app"
+# Nothing in this test can reach this Mac's screen or speakers (18 Dec: a real "Clock in" showed while the fixer ran it):
+# each folder on the PATH that holds osascript, afplay, open or say is swapped for a copy without them, as on Linux.
+newpath=""; oldifs=$IFS; IFS=:
+for d in $PATH; do
+    IFS=$oldifs
+    if [ -n "$d" ] && { [ -e "$d/osascript" ] || [ -e "$d/osacompile" ] || [ -e "$d/afplay" ] || [ -e "$d/open" ] || [ -e "$d/say" ]; }; then
+        m="$ROOT/path/$(printf '%s' "$d" | tr '/' '_')"; mkdir -p "$m"
+        for c in "$d"/*; do
+            n=${c##*/}
+            case "$n" in osascript|osacompile|afplay|open|say) continue ;; esac
+            if [ -x "$c" ] && [ ! -d "$c" ]; then ln -s "$c" "$m/$n"; fi
+        done
+        d=$m
+    fi
+    newpath="${newpath:+$newpath:}$d"; IFS=:
+done
+IFS=$oldifs; export PATH="$newpath"
 export SALSABEEL_UPLOADER_DIR="$ROOT/app" SALSABEEL_UPLOADER_LOG="$ROOT/test.log"
 export SALSABEEL_UPLOADER_TEMPLATE="$PWD/status-page.html"
 export HOME="$ROOT/home"                          # its backup copy and background job file stay in the test folder
@@ -1162,6 +1179,11 @@ setup "$D3"; t=$(date +%s); rm -f "$ROOT/app/status-sent" "$ROOT/app/rate-wait" 
 SALSABEEL_UPLOADER_BOOKINGS=on bash "$ROOT/app/upload-lives.sh"
 check "booked only: with no bookings list yet nothing goes up, and the Mac makes the file for the cloud" \
       '[ "$(count "$D3" "*.mp4")" = 0 ] && [ -f "$D3/Uploader checks/Bookings.txt" ] && grep -q "Waiting for bookings" "$ROOT/test.log" && grep -q "^Bookings: *waiting for a fresh list" "$D3/Uploader checks/Mac status.txt"'
+SHORT="$REC/Ready to upload/Uploader checks/Short recordings/Short recording 2026-12-17 09-30.mp4"; mkdir -p "$(dirname "$SHORT")"
+head -c 4096 /dev/zero > "$SHORT"; ago "$SHORT" 300
+SALSABEEL_UPLOADER_BOOKINGS=on bash "$ROOT/app/upload-lives.sh"
+check "... but a short test recording (the fixer's) still goes up, to Uploader checks, while lives wait for bookings" \
+      '[ -e "$D3/Uploader checks/Short recordings/Short recording 2026-12-17 09-30.mp4" ] && [ -f "$BK_YES" ] && [ -f "$BK_NO" ] && grep -q "Waiting for bookings: no fresh list from the cloud, so 2 recordings wait" "$ROOT/test.log"'
 printf '# Bookings from bloxgroup, written %s\n%s %s salsabeel\n' "$(iso "$t")" "$(iso $(( t - 1800 )))" "$(iso $(( t + 3600 )))" > "$D3/Uploader checks/Bookings.txt"
 rm -f "$ROOT/app/bookings-checked" "$ROOT/app/status-sent"
 SALSABEEL_UPLOADER_BOOKINGS=on bash "$ROOT/app/upload-lives.sh"; SALSABEEL_UPLOADER_BOOKINGS=on bash "$ROOT/app/upload-lives.sh"
@@ -1195,6 +1217,9 @@ check "... an upload under way is stopped" '! kill -0 "$fakeup" 2>/dev/null && g
 check "... nothing is uploaded, and the recording stays on the Mac" '[ ! -e "$DRIVE/Record_off.mp4" ] && [ -f "$REC/Record_off.mp4" ]'
 check "... the note says it is switched off, with the osascript count" 'grep -q "^Switched off: *yes: .*osascript running: [0-9]" "$NOTE"'
 kill "$otherosa" 2>/dev/null; rm -f "$REC/Record_off.mp4" "$ROOT/app/running.pid"
+
+check "nothing in this test can show on screen or play a sound (no osascript, afplay, open or say to reach)" \
+      '! command -v osascript >/dev/null && ! command -v afplay >/dev/null && ! command -v open >/dev/null && ! command -v say >/dev/null && ! grep -qE "/usr/bin/(osascript|afplay|open|say)" "$ROOT/app/upload-lives.sh"'
 
 if [ -f manifest.txt ]; then
     check "manifest.txt matches these files (run streaming-mac/build.sh after a change)" \

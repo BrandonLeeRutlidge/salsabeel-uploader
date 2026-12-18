@@ -1,3 +1,3 @@
-version 9584c3fe3126
-ab1dcb7beb967c66bd10b0d473d3926a39d8e6e7151501f1952c41a903a6a08c  upload-lives.sh
+version 652dbd36fefa
+a1ce0858d2c0a3dd0cfb167de848cf59a26b9e8e13bd4d79c78eae61f5078275  upload-lives.sh
 fc7fb18851cb0bd52079041580200291cfb6997438b00ebb3cc61ba54d90f79d  status-page.html
