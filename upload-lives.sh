@@ -1812,7 +1812,13 @@ fi
 rm -f "$APP_DIR/full-noted"
 # Drive refused the last try at a whole live: no new try (GBs each) until it has more room, or a day has passed
 if [ -f "$APP_DIR/refused" ]; then
-    read -r rf_at rf_free < "$APP_DIR/refused" 2>/dev/null
+    read -r rf_at rf_free rf_why < "$APP_DIR/refused" 2>/dev/null
+    if [ -z "$rf_why" ]; then   # (made by an older version, which took a rate limit for a full Drive: 18 Dec)
+        log "Trying the upload again: an older version may have taken Google's \"slow down\" for a full Drive."
+        rm -f "$APP_DIR/refused"
+    fi
+fi
+if [ -f "$APP_DIR/refused" ]; then
     rf_next=$(( ${rf_at:-0} + REFUSED_RETRY_HOURS * 3600 ))
     if [ -n "$free" ] && [ "$free" -gt $(( ${rf_free:-0} + 536870912 )) ] 2>/dev/null; then
         log "Google Drive has more room now ($(( free / 1048576 )) MB free, was $(( ${rf_free:-0} / 1048576 )) MB): trying the upload again."
@@ -2103,13 +2109,16 @@ elif [ -n "$ok" ]; then
 else
     { grep -m 2 -E 'ERROR|low level retry|Failed to' "$PROGRESS" | short_urls | cut -c1-300   # the head of rclone's error (what failed, and why) ...
       grep -vE ' / .*[0-9]+%' "$PROGRESS" | tail -n 5 | short_urls; } >> "$LOG"           # ... and its end
-    if [ -n "$resent" ] || grep -qiE 'storageQuotaExceeded|quota has been exceeded|quotaExceeded' "$PROGRESS"; then
+    # A rate limit first (18 Dec: "rateLimitExceeded" made rclone re-send, which was taken for a full Drive and held a
+    # live for a day): that is a short wait. Only "storage quota", or re-sending with no rate limit, is a full Drive.
+    rate_limited=""; if grep -qiE 'rateLimitExceeded|userRateLimitExceeded|rate limit exceeded|Error 429|too many requests' "$PROGRESS"; then rate_limited=1; fi
+    if grep -qiE 'storageQuotaExceeded|quota has been exceeded|quotaExceeded' "$PROGRESS" || { [ -n "$resent" ] && [ -z "$rate_limited" ]; }; then
         # Drive refused the whole live: each try re-sends GBs, so no new try until it has more room, or a day has passed
-        echo "$(date +%s) ${free:-0}" > "$APP_DIR/refused"
+        echo "$(date +%s) ${free:-0} full" > "$APP_DIR/refused"
         log "Google Drive is full: it refused the upload, so it waits until Drive has more free space, or $REFUSED_RETRY_HOURS hours, before trying again (it stays in \"Ready to upload\")."
         status_full
         now_full "$left"
-    elif grep -qiE 'rateLimitExceeded|userRateLimitExceeded|rate limit exceeded|Error 429|too many requests' "$PROGRESS"; then
+    elif [ -n "$rate_limited" ]; then
         # Not the internet: Google Drive wants fewer requests for a while. Wait, twice as long each time in a row.
         rw_mins=$RATE_WAIT_MIN
         if [ -f "$APP_DIR/rate-wait" ]; then
