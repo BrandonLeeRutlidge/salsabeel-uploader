@@ -304,7 +304,7 @@ check "refused for want of room: it remembers, and says it waits for more room o
 n_ref=$(grep -c "it refused the upload" "$ROOT/test.log"); bash "$ROOT/app/upload-lives.sh"
 check "... so the next run does not send it again" \
       '[ "$(grep -c "it refused the upload" "$ROOT/test.log")" = "$n_ref" ] && [ "$(count "$REC/Ready to upload" "*.mp4")" = 1 ]'
-echo "$(( $(date +%s) - 25 * 3600 )) 0" > "$ROOT/app/refused"; bash "$ROOT/app/upload-lives.sh"
+echo "$(( $(date +%s) - 25 * 3600 )) 0 full" > "$ROOT/app/refused"; bash "$ROOT/app/upload-lives.sh"
 check "... but a day later it tries once more" 'grep -q "A day since Google Drive refused the upload: trying once more" "$ROOT/test.log"'
 rm -f "$ROOT/app/refused"; setup "$DRIVE"; bash "$ROOT/app/upload-lives.sh"
 check "... and a good upload clears it" '[ ! -f "$ROOT/app/refused" ] && [ "$(count "$REC/Ready to upload" "*.mp4")" = 0 ]'
@@ -958,6 +958,7 @@ trap ':' USR2   # (real rclone takes this as "full speed")
 if [ "\$1" = move ]; then
     echo "\$*" >> "$ROOT/resend-args"
     prev=""; for a in "\$@"; do if [ "\$prev" = --log-file ]; then lf=\$a; fi; prev=\$a; done
+    if [ -n "\${RESEND_RATE:-}" ]; then echo "2026/12/18 12:25:40 DEBUG : pacer: low level retry 1/20 (error googleapi: Error 403: Quota exceeded for quota metric 'Queries' and limit 'Queries per minute', rateLimitExceeded)" >> "\$lf"; fi
     if [ -n "\${RESEND_V6:-}" ]; then echo "2026/11/25 03:56:02 DEBUG : pacer: low level retry 1/20 (error Post \\"https://www.googleapis.com/upload/drive/v3/files?alt=json\\": write tcp [2a00:23c6:1234::1]:65515->[2001:4860:4845:400::]:443: write: broken pipe)" >> "\$lf"; fi
     echo "2026/11/19 05:14:02 DEBUG : pacer: low level retry 1/20 (error Post \\"https://www.googleapis.com/upload/drive/v3/files?alt=json&fields=id%2Cname%2Csize%2Cmd5Checksum%2Ctrashed%2CexplicitlyTrashed%2CmodifiedTime%2CcreatedTime%2CmimeType%2Cparents%2CwebViewLink%2CshortcutDetails%2CexportLinks%2CresourceKey&supportsAllDrives=true&uploadType=resumable&upload_id=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ\\": googleapi: Error 500: Internal Error, backendError)" >> "\$lf"
     for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -979,6 +980,14 @@ check "rclone's reason for starting again (its debug \"low level retry\" line) s
 check "then it waits for more room in Drive, or a day, before sending it again (not every minute or hour)" \
       '[ -f "$ROOT/app/refused" ] && grep -q "it refused the upload, so it waits until Drive has more free space" "$ROOT/test.log"'
 check "... a loop with no IPv6 break behind it does not switch to IPv4 only" '[ ! -f "$ROOT/app/ipv4-only" ] && ! grep -q -- "--bind" "$ROOT/resend-args"'
+# 18 Dec: Google's "slow down" (rateLimitExceeded) made rclone send again: that is a short wait, not a full Drive
+rm -f "$ROOT/app/rate-wait" "$ROOT/app/refused"; : > "$ROOT/test.log"; RESEND_RATE=1 bash "$ROOT/app/upload-lives.sh"
+check "sent again because Google said \"slow down\" (rateLimitExceeded): a short wait, not \"Drive is full\" for a day" \
+      '[ ! -f "$ROOT/app/refused" ] && [ -f "$ROOT/app/rate-wait" ] && grep -q "Google Drive asked to slow down (rate limit), so it waits 5 minutes" "$ROOT/test.log" && ! grep -q "Google Drive is full" "$ROOT/test.log"'
+rm -f "$ROOT/app/rate-wait"; echo "$(date +%s) 0" > "$ROOT/app/refused"; : > "$ROOT/test.log"; bash "$ROOT/app/upload-lives.sh"
+check "... and a day's wait left by an older version (which took that for a full Drive) is dropped, so the live goes again" \
+      'grep -q "an older version may have taken Google.s \"slow down\" for a full Drive" "$ROOT/test.log" && grep -q "Uploading Salsabeel live 2026-11-15 19-09" "$ROOT/test.log"'
+rm -f "$ROOT/app/rate-wait" "$ROOT/app/refused"
 # 25 Nov: the reason was "write tcp [IPv6]->[Google IPv6]:443: broken pipe": then uploads use IPv4 only for 7 days
 rm -f "$ROOT/app/rate-wait" "$ROOT/app/refused"; : > "$ROOT/test.log"; RESEND_V6=1 bash "$ROOT/app/upload-lives.sh"
 check "the IPv6 connection to Google broke behind the loop: IPv4 only from now on, and it says so" \
