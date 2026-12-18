@@ -140,7 +140,14 @@ done
 if [ ! -x "$APP_DIR/bin/rclone" ] && [ -x "$BACKUP/bin/rclone" ] && mkdir -p "$APP_DIR/bin" &&
    cp -p "$BACKUP/bin/rclone" "$APP_DIR/bin/rclone"; then RESTORED="$RESTORED bin/rclone"; fi
 if [ -n "$RESTORED" ]; then log "Put back from the backup copy (moved or deleted?):$RESTORED"; fi
+ROOM="salsabeel"   # which room's lives this Mac records (18 Dec, Brandon: the Reef room's laptop next); config.sh says if not
 if [ -f "$APP_DIR/config.sh" ]; then . "$APP_DIR/config.sh"; fi
+case "$ROOM" in
+    reef)   # its own Drive folder (config.sh: "Salsabeel lives/Reef lives"), names, local folder and bookings: never mixed
+        PREFIX="Reef live"; LIVES_NAME="Reef lives"
+        if [ -z "$BOOKING_ROOMS" ]; then BOOKING_ROOMS="reef"; fi ;;
+    *) ROOM="salsabeel"; LIVES_NAME="Salsabeel lives" ;;
+esac
 if [ "$ON_SCREEN" != on ]; then PRESENTERS_ASK=off; fi   # (no "Clock in" without a screen)
 
 if [ "$(uname)" = "Darwin" ]; then
@@ -567,6 +574,7 @@ send_status() {
         fi
         echo "Mac:                $mac"
         echo "Version:            $(cat "$APP_DIR/VERSION" 2>/dev/null || echo unknown)"
+        echo "Room:               $ROOM (Drive folder: ${DEST#*:})"
         echo "Recording folder:   $WATCH_DIR"
         echo "  videos in it:     $waiting (recording, or stopped less than ${QUIET_MINUTES} minutes ago)"
         echo "Waiting to upload:  $ready"
@@ -1380,13 +1388,13 @@ rescue_moved() {   # once an hour: recordings left in a moved "Salsabeel lives" 
     touch "$APP_DIR/moved-checked"
     find "$HOME" -maxdepth 3 \( -path "$HOME/Library" -o -path "$HOME/Desktop" -o -path "$HOME/Documents" \
          -o -path "$HOME/Downloads" -o -path "$HOME/Pictures" -o -path "$HOME/Music" -o -name '.*' \) -prune \
-         -o -type d -name 'Salsabeel lives' -print 2>/dev/null | while IFS= read -r d; do
+         -o -type d -name "$LIVES_NAME" -print 2>/dev/null | while IFS= read -r d; do
         [ -d "$d/Recordings" ] || continue
         case "$WATCH_DIR" in "$d/Recordings"|"$d/Recordings"/*) continue ;; esac
         find "$d/Recordings" -maxdepth 3 -type f ! -name '.*' 2>/dev/null
     done > "$APP_DIR/moved-videos"
     while IFS= read -r f; do
-        if is_video "$f" && take_if_finished "$f"; then log "  (that one was in a moved \"Salsabeel lives\" folder)"; fi
+        if is_video "$f" && take_if_finished "$f"; then log "  (that one was in a moved \"$LIVES_NAME\" folder)"; fi
     done < "$APP_DIR/moved-videos"
 }
 
@@ -1499,7 +1507,7 @@ warn_copied() {   # a delete that failed: logged once an hour per file, with rcl
 # short recordings, or anything else; anything it isn't sure of stays.
 is_live_file() {
     case "$1" in "$CHECKS_FOLDER"/*|*/"$CHECKS_FOLDER"/*) return 1 ;; esac
-    printf '%s' "${1##*/}" | grep -qiE '^(Copied - )?Salsabeel live .*\.(mp4|mov|m4v)$'
+    printf '%s' "${1##*/}" | grep -qiE "^(Copied - )?$PREFIX .*\.(mp4|mov|m4v)\$"   # (this room's own names only)
 }
 empty_bin() {   # [now]: once an hour (and straight after Drive reads full), delete this app's live recordings in the bin for good
     local line size path n=0
@@ -1512,7 +1520,8 @@ empty_bin() {   # [now]: once an hour (and straight after Drive reads full), del
     while IFS= read -r line; do
         size=${line%%;*}; path=${line#*;}
         case "$size" in ''|*[!0-9]*) continue ;; esac
-        case "$path" in "${DEST#*:}"/*) ;; *) continue ;; esac   # only inside the lives folder (by path)
+        case "$path" in "${DEST#*:}"/*/*) continue ;; "${DEST#*:}"/*) ;; *) continue ;; esac   # only right in this Mac's lives folder
+                                                                       #   (never a folder inside it, like "Reef lives")
         is_live_file "$path" || continue
         if "$RCLONE" deletefile "$REMOTE:$path" --drive-trashed-only --drive-use-trash=false \
                --contimeout 15s --timeout 60s >/dev/null 2>&1; then
