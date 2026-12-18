@@ -852,9 +852,9 @@ no_windows() {   # the "Clock in" helper gone, and no window of this uploader's 
         old=$(cat "$APP_DIR/$f" 2>/dev/null); if [ -n "$old" ] && kill -0 "$old" 2>/dev/null; then kill "$old" 2>/dev/null; fi; rm -f "$APP_DIR/$f"
     done
     if [ "${1:-}" != --clock-in-helper ]; then pkill -f -- '--clock-in-helper' >/dev/null 2>&1; fi   # (old helpers too)
-    if pgrep -f 'osascript.*(Salsabeel|ObjC\.import|Clock in)' >/dev/null 2>&1; then
-        pkill -f 'osascript.*(Salsabeel|ObjC\.import|Clock in)' >/dev/null 2>&1; sleep 1
-        pkill -9 -f 'osascript.*(Salsabeel|ObjC\.import|Clock in)' >/dev/null 2>&1
+    if pgrep -f 'osascript.*(ObjC\.import|Clock in)' >/dev/null 2>&1; then
+        pkill -f 'osascript.*(ObjC\.import|Clock in)' >/dev/null 2>&1; sleep 1
+        pkill -9 -f 'osascript.*(ObjC\.import|Clock in)' >/dev/null 2>&1
         log "Closed the uploader's windows still open (Clock in, sign-in)."
     fi
     rm -rf "$APP_DIR/standby"

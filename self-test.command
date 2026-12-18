@@ -1164,11 +1164,12 @@ head -c 4096 /dev/zero > "$REC/on_old.mp4"; ago "$REC/on_old.mp4" 600
 mkdir -p "$REC/Ready to upload"; head -c 4096 /dev/zero > "$REC/Ready to upload/Salsabeel live 2026-11-27 12-04.mp4"; ago "$REC/Ready to upload/Salsabeel live 2026-11-27 12-04.mp4" 9000
 echo '<plist/>' > "$HOME/Library/LaunchAgents/com.salsabeel.clock-in.plist"
 ( exec -a "osascript -l JavaScript -e ObjC.import(Cocoa) Salsabeel" sleep 300 ) & onwin=$!
+( exec -a "osascript -e display dialog All working with title Salsabeel live uploader" sleep 300 ) & fixdlg=$!   # (the fixer's own)
 setup "$D2"; opened_before=$(opened)
 env -u SALSABEEL_UPLOADER_ON_SCREEN -u SALSABEEL_UPLOADER_ONLY_NEW SALSABEEL_UPLOADER_NOTIFY="$ROOT/fake-notify2" bash "$ROOT/app/upload-lives.sh"; sleep 1
 check "uploads on: it notes the time, and older recordings stay on the Mac, untouched" \
       '[ -f "$ROOT/app/uploads-on-since" ] && [ -f "$REC/on_old.mp4" ] && [ -f "$REC/Ready to upload/Salsabeel live 2026-11-27 12-04.mp4" ] && [ "$(count "$D2" "*.mp4")" = 0 ] && grep -q "Uploads are on: only recordings that finish from now on" "$ROOT/test.log"'
-check "... the Clock in helper and any old window are gone" '[ ! -f "$HOME/Library/LaunchAgents/com.salsabeel.clock-in.plist" ] && ! kill -0 "$onwin" 2>/dev/null'
+check "... the Clock in helper and any old window are gone, but the fixer's own message stays (18 Dec)" '[ ! -f "$HOME/Library/LaunchAgents/com.salsabeel.clock-in.plist" ] && ! kill -0 "$onwin" 2>/dev/null && kill -0 "$fixdlg" 2>/dev/null'; kill "$fixdlg" 2>/dev/null
 agos "$ROOT/app/uploads-on-since" 1800
 head -c 4096 /dev/zero > "$REC/on_new.mp4"; ago "$REC/on_new.mp4" 10
 env -u SALSABEEL_UPLOADER_ON_SCREEN -u SALSABEEL_UPLOADER_ONLY_NEW SALSABEEL_UPLOADER_NOTIFY="$ROOT/fake-notify2" bash "$ROOT/app/upload-lives.sh"
