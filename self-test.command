@@ -441,7 +441,8 @@ EOF
 chmod +x "$ROOT/trickle-rclone"
 trickle_setup() { printf 'WATCH_DIR=%q\nDEST=%q\nRCLONE=%q\nUPDATE_URL=""\n%s\n' "$REC" "$DRIVE" "$ROOT/trickle-rclone" "$1" > "$ROOT/app/config.sh"; }
 start_live() {   # a pretend LIVE Studio, recording to $REC/on_air.mp4
-    head -c 4096 /dev/zero > "$REC/on_air.mp4"; ago "$REC/on_air.mp4" 10
+    head -c 4096 /dev/zero > "$REC/on_air.mp4"; ago "$REC/on_air.mp4" 30   # (on a Mac this also sets its creation time: a live
+                                                                          #  of 20 minutes by the time stop_live's "10" is set, not a test)
     printf '#!/bin/bash\nexec 3>>"%s"\nwhile :; do sleep 1 3>&-; done\n' "$REC/on_air.mp4" > "$ROOT/fakerec$$x/rec"
     bash "$ROOT/fakerec$$x/rec" & recpid=$!; sleep 1
 }
