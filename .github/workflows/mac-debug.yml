@@ -6,8 +6,12 @@ on:
   workflow_dispatch:
 jobs:
   debug:
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3]
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: rclone (the laptops' pinned build)
