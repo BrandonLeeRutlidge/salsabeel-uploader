@@ -1245,6 +1245,52 @@ check "shipped switched off (18 Dec, Brandon: \"Pause both\"): nothing uploads u
       'grep -qxF "ALL_OFF=\"\${SALSABEEL_UPLOADER_ALL_OFF:-on}\"   # on: no \"Clock in\", no windows, no pop-ups, no uploads; only the update check" "$ROOT/app/upload-lives.sh"'
 kill "$otherosa" 2>/dev/null; rm -f "$REC/Record_off.mp4" "$ROOT/app/running.pid"
 
+# Recordings.json (28 Dec, Brandon: "is there anything I can see to make sure the lives are being recorded"): beside the
+# note, also while switched off. True start (created) and end (last change), newest first; tests, tiny files and the
+# cloud's "Copied -" left out; one whose times can't be trusted is only counted; one still in Drive and on the Mac once.
+at() { if [ "$(uname)" = "Darwin" ]; then touch -t "$(date -r "$2" +%Y%m%d%H%M.%S)" "$1"; else touch -d "@$2" "$1"; fi; }   # file seconds
+born() {   # file seconds: when it was created (on a Mac, setting an earlier time moves the creation time too)
+    if [ "$(uname)" = "Darwin" ]; then at "$1" "$2"; else mkdir -p "$ROOT/btimes"; echo "$2" > "$ROOT/btimes/${1##*/}"; fi
+}
+T=$(date +%s)
+utc() { if [ "$(uname)" = "Darwin" ]; then date -u -r "$1" '+%Y-%m-%dT%H:%M:%SZ'; else date -u -d "@$1" '+%Y-%m-%dT%H:%M:%SZ'; fi; }
+localstamp() { if [ "$(uname)" = "Darwin" ]; then date -r "$1" '+%Y-%m-%d %H-%M'; else date -d "@$1" '+%Y-%m-%d %H-%M'; fi; }
+J="$DRIVE/Uploader checks/Recordings.json"
+mkdir -p "$REC"
+# (start clean: videos left by the checks above have made-up times)
+find "$REC" -type f \( -name "*.mp4" -o -name "*.mov" \) -delete; find "$DRIVE" -maxdepth 1 -type f -delete
+head -c 2200000 /dev/zero > "$REC/done.mp4";    born "$REC/done.mp4" $(( T - 5400 )); at "$REC/done.mp4" $(( T - 1800 ))
+head -c 2200000 /dev/zero > "$REC/growing.mp4"; born "$REC/growing.mp4" $(( T - 1200 )); at "$REC/growing.mp4" "$T"
+head -c 2200000 /dev/zero > "$REC/test.mp4";    born "$REC/test.mp4" $(( T - 600 )); at "$REC/test.mp4" $(( T - 480 ))
+head -c 100000 /dev/zero > "$REC/tiny.mp4";     born "$REC/tiny.mp4" $(( T - 5400 )); at "$REC/tiny.mp4" $(( T - 1800 ))
+d0=$(( T - 3 * 86400 )); d0=$(( d0 - d0 % 60 ))   # a live in Drive from 3 days ago, 3 hours long
+head -c 2200000 /dev/zero > "$DRIVE/Salsabeel live $(localstamp "$d0").mp4"; at "$DRIVE/Salsabeel live $(localstamp "$d0").mp4" $(( d0 + 10800 ))
+cp "$DRIVE/Salsabeel live $(localstamp "$d0").mp4" "$DRIVE/Copied - Salsabeel live $(localstamp "$d0").mp4"
+b_done=$(( T - 5400 ))
+head -c 2200000 /dev/zero > "$DRIVE/Salsabeel live $(localstamp "$b_done").mp4"   # the same live as done.mp4, uploaded
+if [ "$(uname)" != "Darwin" ]; then   # (a Mac can't make a file created after its last change; Linux can, here)
+    head -c 2200000 /dev/zero > "$REC/odd.mp4"; born "$REC/odd.mp4" "$T"; at "$REC/odd.mp4" $(( T - 3600 )); unknown_want=1
+else unknown_want=0; fi
+rm -f "$ROOT/app/off-noted" "$J"
+SALSABEEL_UPLOADER_BTIMES="$ROOT/btimes" SALSABEEL_UPLOADER_MIN_LIVE_MB=1 SALSABEEL_UPLOADER_ALL_OFF=on bash "$ROOT/app/upload-lives.sh"
+c_done="{ \"start\": \"$(utc $(( T - 5400 )))\", \"end\": \"$(utc $(( T - 1800 )))\", \"mb\": 2, \"where\": \"laptop\" }"
+c_grow="{ \"start\": \"$(utc $(( T - 1200 )))\", \"end\": null, \"mb\": 2, \"where\": \"laptop\" }"
+c_drive="{ \"start\": \"$(utc "$d0")\", \"end\": \"$(utc $(( d0 + 10800 )))\", \"mb\": 2, \"where\": \"drive\" }"
+check "switched off: Recordings.json goes beside the note, with the room, uploads off, free space and the version" \
+      '[ -f "$J" ] && grep -q "^{ \"room\": \"salsabeel\", \"sentAt\": \"20..-..-..T..:..:..Z\", \"version\": \"[^\"]*\", \"uploads\": \"off\", \"live\": true, \"freeGb\": [0-9]*, \"lowSpace\": \(true\|false\), \"unknown\": $unknown_want,$" "$J"'
+check "... a finished recording with its true start (created) and end (last change)" 'grep -qF "$c_done" "$J"'
+check "... one still recording has no end yet (and makes \"live\": true)" 'grep -qF "$c_grow" "$J"'
+check "... one in Drive: start from its name, end from its last change; the cloud's \"Copied -\" left out" \
+      'grep -qF "$c_drive" "$J" && [ "$(grep -c "\"where\": \"drive\"" "$J")" = 1 ]'
+check "... the same live on the Mac and in Drive is listed once; tests and tiny files left out" \
+      '[ "$(grep -c "\"start\"" "$J")" = 3 ] && ! grep -q "\"mb\": 0" "$J"'
+check "... newest first, and no file names" \
+      '[ "$(grep -n "\"where\": \"laptop\"" "$J" | head -n 1 | cut -d: -f1)" -lt "$(grep -n "\"where\": \"drive\"" "$J" | cut -d: -f1)" ] && grep -n "\"end\": null" "$J" | grep -q "^3:" && ! grep -qiE "\.mp4|done|growing|Salsabeel live" "$J"'
+if command -v python3 >/dev/null 2>&1 && [ "$(uname)" != "Darwin" ]; then   # (never on a Mac: its python3 may ask to install tools)
+    check "... it is valid JSON" 'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert len(d[\"recordings\"]) == 3" "$J"'
+fi
+rm -f "$REC"/done.mp4 "$REC"/growing.mp4 "$REC"/test.mp4 "$REC"/tiny.mp4 "$REC"/odd.mp4 "$DRIVE"/*.mp4; rm -rf "$ROOT/btimes"
+
 check "nothing in this test can show on screen or play a sound (no osascript, afplay, open or say to reach)" \
       '! command -v osascript >/dev/null && ! command -v afplay >/dev/null && ! command -v open >/dev/null && ! command -v say >/dev/null && ! grep -qE "/usr/bin/(osascript|afplay|open|say)" "$ROOT/app/upload-lives.sh"'
 
