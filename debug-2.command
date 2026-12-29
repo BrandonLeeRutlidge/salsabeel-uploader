@@ -88,8 +88,8 @@ now_is() { grep -qxF "Now:                $2" "$1"; }   # note "sentence": the n
 echo "===== DEBUG 2: where one uploader run spends its time on a Mac"
 head -c 4096 /dev/zero > "$REC/one.mp4"; ago "$REC/one.mp4" 10
 setup "$DRIVE"
-for pass in 1 2; do
+for pass in 1; do
   t0=$(date +%s); PS4='+ $SECONDS ' bash -x ./upload-lives.sh 2> "$ROOT/trace"; t1=$(date +%s)
   echo "pass $pass: $((t1 - t0)) s"
-  grep -aE '^\++ [0-9]+ ' "$ROOT/trace" | grep -avE "^\++ [0-9]+ (page=|html_esc|sed|printf|\[|local|case|echo)" | awk '{ s=$2; if (s != last) { print "  ---- " s " s"; n=0 } last=s; if (n++ < 6) print "  " substr($0,1,180) }' | head -150
+  grep -aE '^\++ [0-9]+ ' "$ROOT/trace" | grep -avE "^\++ [0-9]+ (page=)" | awk '{ s=$2; if (s != last) { print "  ---- " s " s"; n=0 } last=s; if (s >= 1 && s <= 9 && n++ < 400) print "  " substr($0,1,160) }' | awk '{ k=$0; sub(/^ *\++ [0-9]+ /, "", k); c[k]++; if (c[k] <= 2) print }' | head -300
 done
