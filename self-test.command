@@ -1121,7 +1121,7 @@ check "... the log says whether it really showed (here: covered on both screens,
       'grep -q "\"Clock in\" is NOT visible: macOS says it is covered on all 2 screens (in front: TikTok LIVE Studio)" "$ROOT/test.log" && grep -q "Asked \"Clock in\" (shown at once: it was ready)" "$ROOT/test.log"'
 check "... the name tapped on it is saved on this Mac with the time, the chime played, and nothing went online" \
       'grep -q "Alice.*(clicked)" "$ROOT/test.log" && grep -qx Alice "$ROOT/app/presenters/"*.names && [ -s "$ROOT/app/presenters/"*.at ] && [ -s "$ROOT/chimes" ] && [ ! -e "$ROOT/offline-calls" ]'
-ago "$REC/fresh live.mp4" 10; rm -f "$ROOT/app/live-on" "$ROOT/shown-at"
+ago "$REC/fresh live.mp4" 30; ago "$REC/fresh live.mp4" 10; rm -f "$ROOT/app/live-on" "$ROOT/shown-at"   # (a 20-minute live on a Mac too)
 for i in $(seq 1 60); do [ -f "$ROOT/app/standby/trigger.ready" ] && [ ! -e "$ROOT/app/standby/trigger" ] && break; sleep 0.25; done
 check "after the live: a fresh window is loaded and waiting for the next one" \
       '[ -f "$ROOT/app/standby/trigger.ready" ] && [ ! -e "$ROOT/app/standby/trigger" ] && kill -0 "$(cat "$ROOT/app/standby/pid")"'
