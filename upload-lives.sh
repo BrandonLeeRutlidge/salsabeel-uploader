@@ -552,7 +552,7 @@ send_status() {
         else
             echo "Live:               off"
         fi
-        echo "LIVE Studio:        $(studio_state)$(recording_now && echo ", recording")"
+        echo "LIVE Studio:        $(studio_state)$(file_growing && echo ", recording")"
         if [ -f "$APP_DIR/last-sleep" ] && [ $(( $(date +%s) - $(mtime "$APP_DIR/last-sleep") )) -lt 86400 ]; then
             echo "Asleep:             $(cat "$APP_DIR/last-sleep")"
         fi
@@ -623,7 +623,8 @@ studio_state() {   # LIVE Studio running? One look at the process list (no lsof)
     if ps -axo args= 2>/dev/null | awk -v m="$RECORDER" '{ l = tolower($0) } l ~ m && l !~ /^awk / && l !~ /rclone|upload-lives|fix salsabeel/ { f = 1 } END { exit !f }'
     then echo open; else echo closed; fi
 }
-recording_now() {   # a video in the recording folder changed in the last QUIET_MINUTES (LIVE Studio writes as it records)
+file_growing() {   # a video in the recording folder changed in the last QUIET_MINUTES (LIVE Studio writes as it records).
+    # Files only: no lsof, and none of recording_now's side effects (live-on, Clock in), so it is safe while switched off
     [ -d "$WATCH_DIR" ] && [ -n "$(find "$WATCH_DIR" -maxdepth 3 -name '.*' -prune -o -type f \( -iname '*.mp4' -o -iname '*.mov' -o -iname '*.mkv' -o -iname '*.flv' \) \
         -mmin -"$QUIET_MINUTES" -print 2>/dev/null | head -n 1)" ]
 }
@@ -668,7 +669,7 @@ write_recordings_json() {   # $APP_DIR/Recordings.json, for the cloud (shape agr
     unknown=$(printf '%s\n' "$rows" | grep -cx unknown || true)
     free_kb=$(df -k "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
     if [ -n "$free_kb" ] && [ "$free_kb" -lt $(( ${SALSABEEL_UPLOADER_LOW_GB:-60} * 1048576 )) ] 2>/dev/null; then low=true; fi
-    if recording_now; then live=true; fi
+    if file_growing; then live=true; fi
     {
         printf '{ "room": "%s", "sentAt": "%s", "version": "%s", "uploads": "%s", "live": %s, "studio": "%s", "noteEveryMinutes": %s, "freeGb": %s, "lowSpace": %s, "unknown": %s,\n' \
             "$ROOM" "$(utc_of "$(date +%s)")" "$(cat "$APP_DIR/VERSION" 2>/dev/null || echo unknown)" \
@@ -1054,6 +1055,7 @@ live_studio_videos() {   # the video files LIVE Studio is recording to right now
 }
 keep_open_note() {   # a live has ended with uploads left: ask them (once, on screen) to keep the laptop open
     local b=0 f l m
+    [ "$ALL_OFF" != on ] || return 0   # switched off: never anything on screen, whatever else is set
     while IFS= read -r f; do b=$(( b + $(fsize "$f") )); done < <(find "$READY" -type f ! -name '.*' 2>/dev/null)
     [ "$b" -gt 0 ] || return 0
     l=$(line_known_kbit); l=${l:-10000}
@@ -1358,6 +1360,7 @@ ensure_helper() {   # the helper's background job: written and started once (and
 }
 ask_presenters() {   # a live has started (the file it records to): ask "Who are you?", once per recording
     local s id n how names=()
+    [ "$ALL_OFF" != on ] || return 0   # switched off: never a Clock in, whatever ON_SCREEN and PRESENTERS_ASK say
     [ "$PRESENTERS_ASK" = on ] || return 0
     for s in "$PRES"/*.src; do if [ "$(cat "$s")" = "$1" ]; then return 0; fi; done   # (asked already)
     while IFS= read -r n; do names+=("$n"); done < <(presenter_names)
@@ -1437,6 +1440,7 @@ recording_now() {   # is a live on? LIVE Studio has a recording open, or a recor
 LIVE_WATCH_EVERY="${SALSABEEL_UPLOADER_WATCH_EVERY:-3}"
 live_watch() {
     local i=0
+    [ "$ALL_OFF" != on ] || return 0   # switched off: no watcher
     while [ "$i" -lt $(( 54 / LIVE_WATCH_EVERY )) ]; do
         if [ -f "$APP_DIR/live-on" ]; then break; fi
         if [ -n "$(live_studio_videos | head -n 1)" ]; then recording_now >/dev/null 2>&1; break; fi
@@ -1772,7 +1776,7 @@ if [ "$ALL_OFF" = on ]; then   # switched off: nothing uploads or shows. The not
     # of a change (recording started or stopped, LIVE Studio opened or closed, low space) and otherwise every
     # OFF_STATUS_EVERY (29 Dec, Brandon: "I want to know as soon as something goes wrong"). Files and the process list only.
     NOW_LINE="Switched off: no Clock in, no windows, no uploads"
-    state="recording=$(recording_now && echo yes || echo no) studio=$(studio_state) low=$(low_space && echo yes || echo no)"
+    state="recording=$(file_growing && echo yes || echo no) studio=$(studio_state) low=$(low_space && echo yes || echo no)"
     last=$(cat "$APP_DIR/off-state" 2>/dev/null)
     if [ "$state" != "$last" ] || [ ! -f "$APP_DIR/status-sent" ] || [ $(( $(date +%s) - $(mtime "$APP_DIR/status-sent") )) -ge "$OFF_STATUS_EVERY" ]; then
         if send_status >/dev/null 2>&1; then   # one try; a failed one goes again next minute

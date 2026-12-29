@@ -1321,6 +1321,24 @@ check "... and all along nothing uploaded and nothing showed on screen" \
       '[ "$(count "$DRIVE" "*.mp4")" = 0 ] && [ "$(opened)" = "$opened_before" ] && [ -f "$REC/Recording_now.mp4" ] && ! ps -axo args= | grep -q "^osascript"'
 rm -f "$REC/Recording_now.mp4" "$ROOT/app/off-state"
 
+# 29 Dec (the director's check): switched off, even with ON_SCREEN and Clock in forced on, names to ask, LIVE Studio open and
+# a recording growing, nothing opens, no live-on is written and no "Live started"; the old live detector isn't used
+printf 'Alice\nBea\n' > "$ROOT/app/presenters.txt"; ago "$ROOT/app/presenters-checked" 1
+printf '#!/bin/bash\necho "$*" >> "%s"\n' "$ROOT/asked-off" > "$ROOT/fake-ask-off"; chmod +x "$ROOT/fake-ask-off"; rm -f "$ROOT/asked-off" "$ROOT/app/live-on"
+( exec -a "fakerec$$x" sleep 300 ) & fakestudio=$!; sleep 1
+head -c 2200000 /dev/zero > "$REC/Growing_off.mp4"; : > "$ROOT/test.log"; opened_before=$(opened)
+for i in 1 2; do
+    env -u SALSABEEL_UPLOADER_NO_WATCH SALSABEEL_UPLOADER_WATCH_EVERY=1 SALSABEEL_UPLOADER_ALL_OFF=on SALSABEEL_UPLOADER_ON_SCREEN=on \
+        SALSABEEL_UPLOADER_ASK="$ROOT/fake-ask-off" SALSABEEL_UPLOADER_ASK2="$ROOT/fake-ask-off" bash "$ROOT/app/upload-lives.sh"
+    head -c 1000 /dev/zero >> "$REC/Growing_off.mp4"
+done
+sleep 3
+check "switched off with ON_SCREEN and Clock in forced on, LIVE Studio open and a recording growing: nothing asked or opened, no live-on, no \"Live started\"" \
+      '[ ! -e "$ROOT/asked-off" ] && [ ! -e "$ROOT/app/live-on" ] && ! grep -q "Live started" "$ROOT/test.log" && [ "$(opened)" = "$opened_before" ] && grep -q "^LIVE Studio: *open, recording$" "$NOTE"'
+kill "$fakestudio" 2>/dev/null; wait "$fakestudio" 2>/dev/null; rm -f "$REC/Growing_off.mp4" "$ROOT/app/presenters.txt" "$ROOT/app/off-state"
+check "no function is defined twice in the uploader (29 Dec: a second recording_now quietly replaced the first)" \
+      '[ -z "$(grep -oE "^[A-Za-z_][A-Za-z0-9_]*\(\) *\{" "$ROOT/app/upload-lives.sh" | sort | uniq -d)" ]'
+
 check "nothing in this test can show on screen or play a sound (no osascript, afplay, open or say to reach)" \
       '! command -v osascript >/dev/null && ! command -v afplay >/dev/null && ! command -v open >/dev/null && ! command -v say >/dev/null && ! grep -qE "/usr/bin/(osascript|afplay|open|say)" "$ROOT/app/upload-lives.sh"'
 
