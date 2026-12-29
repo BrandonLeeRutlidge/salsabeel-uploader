@@ -91,5 +91,5 @@ setup "$DRIVE"
 for pass in 1 2; do
   t0=$(date +%s); PS4='+ $SECONDS ' bash -x ./upload-lives.sh 2> "$ROOT/trace"; t1=$(date +%s)
   echo "pass $pass: $((t1 - t0)) s"
-  grep -aE '^\++ [0-9]+ ' "$ROOT/trace" | awk '{ s=$2; if (s != last && NR > 1) print "  " last "->" s " s after: " prev; last=s; prev=substr($0,1,200) }' | head -60
+  grep -aE '^\++ [0-9]+ ' "$ROOT/trace" | grep -avE "^\++ [0-9]+ (page=|html_esc|sed|printf|\[|local|case|echo)" | awk '{ s=$2; if (s != last) { print "  ---- " s " s"; n=0 } last=s; if (n++ < 6) print "  " substr($0,1,180) }' | head -150
 done
