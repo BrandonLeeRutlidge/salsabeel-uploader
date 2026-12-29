@@ -277,6 +277,47 @@ check "after the live the same upload carries on and finishes" \
       '! kill -0 "$up" 2>/dev/null && [ "$(count "$REC/Ready to upload" "*.mp4")" = 0 ] && grep -q "The recording has stopped: the upload carries on" "$ROOT/test.log" && [ "$(grep -c "^.*  Uploading " "$ROOT/test.log")" -ge 1 ]'
 kill "$up" 2>/dev/null; rm -f "$ROOT/live_again.mp4"; setup "$DRIVE"
 
+# Another room live (29 Dec, Brandon: "pause the upload when they are live and then when they aren't live the upload resumes"):
+# the laptops share the internet. An upload waits while another room's laptop says it is live; an old note, no note or one
+# that can't be read never holds anyone up; the same upload carries on after.
+OR="$DRIVE/Reef lives/Uploader checks"; mkdir -p "$OR"; export SALSABEEL_UPLOADER_OTHER_EVERY=2
+iso_ago() { local t=$(( $(date +%s) - $1 * 60 )); if [ "$(uname)" = "Darwin" ]; then date -u -r "$t" '+%Y-%m-%dT%H:%M:%SZ'; else date -u -d "@$t" '+%Y-%m-%dT%H:%M:%SZ'; fi; }
+other_note() {   # live minutes-ago every
+    printf '{ "room": "reef", "sentAt": "%s", "version": "x", "uploads": "on", "live": %s, "studio": "open", "noteEveryMinutes": %s, "freeGb": 300,\n  "recordings": [] }\n' \
+        "$(iso_ago "$2")" "$1" "$3" > "$OR/Recordings.json"; rm -f "$ROOT/app/other-live"
+}
+ups() { count "$DRIVE" "Salsabeel live *.mp4"; }
+before=$(ups); head -c 4096 /dev/zero > "$REC/while_reef.mp4"; ago "$REC/while_reef.mp4" 10; other_note true 2 10; : > "$ROOT/test.log"
+bash "$ROOT/app/upload-lives.sh"
+check "another room live (its note 2 minutes old): nothing uploads here, the log and the note say which room" \
+      '[ "$(ups)" = "$before" ] && grep -q "The reef room is live: 1 upload(s) wait until it ends" "$ROOT/test.log" && now_is "$NOTE" "The reef room is live: 1 upload waits until it ends" && grep -q "^Waiting for: *the reef room.s live" "$NOTE"'
+other_note false 0 10; bash "$ROOT/app/upload-lives.sh"
+check "... its live ends: the upload carries on" '[ "$(ups)" = $((before + 1)) ] && grep -q "The reef room.s live has ended: uploads carry on" "$ROOT/test.log" && ! grep -q "^Waiting for:" "$NOTE"'
+head -c 4096 /dev/zero > "$REC/stale_reef.mp4"; ago "$REC/stale_reef.mp4" 10; other_note true 16 10; bash "$ROOT/app/upload-lives.sh"
+check "... a note older than its own noteEveryMinutes + 5 (laptop shut or offline) never holds an upload" '[ "$(ups)" = $((before + 2)) ]'
+head -c 4096 /dev/zero > "$REC/no_note.mp4"; ago "$REC/no_note.mp4" 10; echo "not json" > "$OR/Recordings.json"; rm -f "$ROOT/app/other-live"; bash "$ROOT/app/upload-lives.sh"
+check "... a note that can't be read never holds an upload" '[ "$(ups)" = $((before + 3)) ]'
+head -c 4096 /dev/zero > "$REC/old_laptop.mp4"; ago "$REC/old_laptop.mp4" 10
+printf '{ "room": "reef", "sentAt": "%s", "live": true,\n  "recordings": [] }\n' "$(iso_ago 50)" > "$OR/Recordings.json"; rm -f "$ROOT/app/other-live"
+bash "$ROOT/app/upload-lives.sh"
+check "... an older laptop's note (no noteEveryMinutes: hourly) 50 minutes old still counts" '[ "$(ups)" = $((before + 3)) ]'
+SALSABEEL_UPLOADER_OTHER_ROOMS=off bash "$ROOT/app/upload-lives.sh"
+check "... OTHER_ROOMS=off: it uploads anyway" '[ "$(ups)" = $((before + 4)) ]'
+rm -f "$OR/Recordings.json" "$ROOT/app/other-live" "$ROOT/app/other-paused"
+head -c 4096 /dev/zero > "$REC/mid_upload.mp4"; ago "$REC/mid_upload.mp4" 10; : > "$ROOT/test.log"
+printf 'WATCH_DIR=%q\nDEST=%q\nRCLONE=%q\nUPDATE_URL=""\nLIVE_UPLOAD=off\n' "$REC" "$DRIVE" "$ROOT/slow-rclone" > "$ROOT/app/config.sh"
+bash "$ROOT/app/upload-lives.sh" & up=$!
+sleep 4; other_note true 0 10
+for i in $(seq 1 40); do grep -q "The reef room is live: the upload is held" "$ROOT/test.log" && break; sleep 1; done
+check "another room goes live mid-upload: the upload is held (not stopped), within a few seconds" \
+      'kill -0 "$up" 2>/dev/null && grep -q "The reef room is live: the upload is held until it ends" "$ROOT/test.log" && [ -s "$ROOT/app/other-paused" ]'
+other_note false 0 10
+for i in $(seq 1 40); do grep -q "The reef room.s live has ended: the upload carries on" "$ROOT/test.log" && break; sleep 1; done
+wait "$up" 2>/dev/null
+check "... its live ends: the same upload carries on and finishes (started once)" \
+      'grep -q "The reef room.s live has ended: the upload carries on" "$ROOT/test.log" && [ "$(ups)" = $((before + 5)) ] && [ "$(grep -c "^.*Uploading Salsabeel live" "$ROOT/test.log")" = 1 ] && [ ! -e "$ROOT/app/other-paused" ]'
+rm -f "$OR/Recordings.json" "$ROOT/app/other-live"; unset SALSABEEL_UPLOADER_OTHER_EVERY; setup "$DRIVE"
+
 # Brandon's PC has copied a live ("Copied - ..."): it is deleted here; the others stay
 head -c 4096 /dev/zero > "$DRIVE/Copied - Salsabeel live 2026-11-09 18-00.mp4"
 head -c 4096 /dev/zero > "$DRIVE/Salsabeel live 2026-11-10 18-00.mp4"
@@ -1441,6 +1482,9 @@ cl_reset; rm -f "$ROOT/freekb"
 
 check "no function is defined twice in the uploader (29 Dec: a second recording_now quietly replaced the first)" \
       '[ -z "$(grep -oE "^[A-Za-z_][A-Za-z0-9_]*\(\) *\{" "$ROOT/app/upload-lives.sh" | sort | uniq -d)" ]'
+gnu_only() { awk '/(sed|grep) / { l=$0; if (l ~ /(sed|grep) +(-[A-Za-z]+ +)*-[A-Za-z]*E/) next; if (index(l,"\\|") || index(l,"\\+") || index(l,"\\?")) print NR }' "$1"; }
+check "no sed or grep basic pattern uses \\|, \\+ or \\? (GNU only: a Mac reads them as plain characters; 29 Dec, the other-room hold never held on a Mac)" \
+      '[ -z "$(gnu_only "$ROOT/app/upload-lives.sh")" ]'
 check "no top-level setting is set twice, except the ones meant to be (29 Dec: a second CLEAR_EVERY quietly replaced the first)" \
       '[ -z "$(grep -oE "^[A-Z_][A-Z0-9_]*=" "$ROOT/app/upload-lives.sh" | sort | uniq -d | grep -vxE "(RCLONE|FILES_LABEL|STATUS_NOW)=")" ]'
 

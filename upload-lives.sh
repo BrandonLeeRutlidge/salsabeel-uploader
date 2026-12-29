@@ -63,6 +63,11 @@ DRIVE_MARGIN_MB=200    # room kept free in Google Drive
 # Uploading during a live: as much of the line as the stream can spare. LIVE_UPLOAD=off waits for the live to end.
 # Off since 1 Dec 2026 (Brandon: "We are having issues with the bandwidth on the lives"): it uploads after each live.
 LIVE_UPLOAD="${SALSABEEL_UPLOADER_LIVE_UPLOAD:-off}"
+# Another room live (29 Dec, Brandon: "pause the upload when they are live and then when they aren't live the upload
+# resumes"): the laptops share the internet, so an upload also waits while another room's laptop says it is live
+# (its Recordings.json in Drive, while fresh). Read once a minute at most, and only while there is something to send.
+OTHER_ROOMS="${SALSABEEL_UPLOADER_OTHER_ROOMS:-on}"
+OTHER_EVERY="${SALSABEEL_UPLOADER_OTHER_EVERY:-60}"   # seconds between looks
 LIVE_UPLOAD_MAX_MBIT=20        # the ceiling is the lowest of: this hard cap ("" = none) ...
 LIVE_LINE_SHARE=40             # ... this % of the line's measured upload speed ...
 LIVE_STREAM_RESERVE_MBIT=10    # ... and the line less this, kept for the stream (LIVE Studio sends about 4-6 Mbit/s)
@@ -557,6 +562,7 @@ send_status() {
         if [ "$ALL_OFF" = on ]; then echo "Sent:               $(date '+%Y-%m-%d %H:%M') (switched off: within a minute of a change, otherwise every $(( OFF_STATUS_EVERY / 60 )) minutes, while the Mac is on and online)"
         else echo "Sent:               $(date '+%Y-%m-%d %H:%M') (every 5 minutes while busy, otherwise every 30, while the Mac is on and online)"; fi
         echo "Now:                ${NOW_LINE:-Nothing to upload}"
+        if [ -s "$APP_DIR/other-paused" ]; then echo "Waiting for:        the $(cat "$APP_DIR/other-paused") room's live (the same upload carries on after it)"; fi
         if [ -f "$APP_DIR/live-on" ]; then   # for the live screen: sent within a minute of each change
             echo "Live:               on since $(utc_of "$(mtime "$APP_DIR/live-on")")"
             who=$(live_presenters); if [ -n "$who" ]; then echo "Presenters:         $who"; fi
@@ -648,6 +654,33 @@ file_growing() {   # a video in the recording folder changed in the last QUIET_M
     # Files only: no lsof, and none of recording_now's side effects (live-on, Clock in), so it is safe while switched off
     [ -d "$WATCH_DIR" ] && [ -n "$(find "$WATCH_DIR" -maxdepth 3 -name '.*' -prune -o -type f \( -iname '*.mp4' -o -iname '*.mov' -o -iname '*.mkv' -o -iname '*.flv' \) \
         -mmin -"$QUIET_MINUTES" -print 2>/dev/null | head -n 1)" ]
+}
+rooms_top() {   # the Drive folder holding every room's folder: the first room's own (the others sit inside it, as the fixer
+    # sets them up), so from another room it is the one above. ROOMS_TOP in config.sh says otherwise.
+    if [ -n "${ROOMS_TOP:-}" ]; then echo "$ROOMS_TOP"; elif [ "$ROOM" = salsabeel ]; then echo "$DEST"; else
+        case "${DEST#*:}" in */*) echo "${DEST%/*}" ;; *) echo "$DEST" ;; esac; fi
+}
+other_live() {   # the room another laptop says is live right now ("" if none, or if it can't be read: never stuck)
+    local c="$APP_DIR/other-live" top p j live sent every age room t own
+    [ "$OTHER_ROOMS" = on ] || return 0
+    t=$(date +%s)
+    if [ -f "$c" ] && [ $(( t - $(mtime "$c") )) -lt "$OTHER_EVERY" ]; then cat "$c"; return 0; fi
+    top=$(rooms_top); own="$DEST/$CHECKS_FOLDER/Recordings.json"; room=""
+    while IFS= read -r p; do
+        case "$p" in "$CHECKS_FOLDER/Recordings.json"|*/"$CHECKS_FOLDER/Recordings.json") ;; *) continue ;; esac
+        [ "$top/$p" != "$own" ] || continue
+        j=$("$RCLONE" cat "$top/$p" --contimeout 10s --timeout 20s 2>/dev/null | head -c 4096) || continue
+        live=$(printf '%s' "$j" | sed -nE 's/.*"live": *(true|false).*/\1/p' | head -n 1)
+        [ "$live" = true ] || continue
+        sent=$(iso_epoch "$(printf '%s' "$j" | sed -n 's/.*"sentAt": *"\([^"]*\)".*/\1/p' | head -n 1)")
+        every=$(printf '%s' "$j" | sed -n 's/.*"noteEveryMinutes": *\([0-9][0-9]*\).*/\1/p' | head -n 1)
+        [ -n "$sent" ] || continue
+        age=$(( t - sent )); if [ "$age" -lt 0 ]; then age=0; fi
+        [ "$age" -le $(( (${every:-60} + 5) * 60 )) ] || continue   # an old note (laptop shut or offline) never holds anyone up
+        room=$(printf '%s' "$j" | sed -n 's/.*"room": *"\([^"]*\)".*/\1/p' | head -n 1); room=${room:-another}
+        break
+    done < <("$RCLONE" lsf "$top" -R --max-depth 3 --files-only --include "Recordings.json" --contimeout 10s --timeout 20s 2>/dev/null)
+    printf '%s' "$room" > "$c"; printf '%s' "$room"
 }
 free_kb() {   # free space on the Mac in KB (the self-test can give its own from a file)
     if [ -n "${SALSABEEL_UPLOADER_FREE_KB_FILE:-}" ] && [ -f "$SALSABEEL_UPLOADER_FREE_KB_FILE" ]; then cat "$SALSABEEL_UPLOADER_FREE_KB_FILE"; return; fi
@@ -1967,6 +2000,18 @@ if [ "$waiting" -eq 0 ]; then
     status_if_due; exit 0
 fi
 LIVE=""
+if ! recording_now; then   # another room live: wait the same way (whatever LIVE_UPLOAD says: it is not this laptop's stream)
+    other=$(other_live)
+    if [ -n "$other" ]; then
+        NOW_LINE="The $other room is live: $(plural "$waiting" "upload waits" "uploads wait") until it ends"; BUSY=1
+        if [ "$(cat "$APP_DIR/other-paused" 2>/dev/null)" != "$other" ]; then
+            log "The $other room is live: $waiting upload(s) wait until it ends (the laptops share the internet)."
+            printf '%s' "$other" > "$APP_DIR/other-paused"; STATUS_NOW=1
+        fi
+        status_if_due; exit 0
+    fi
+    if [ -s "$APP_DIR/other-paused" ]; then log "The $(cat "$APP_DIR/other-paused") room's live has ended: uploads carry on."; rm -f "$APP_DIR/other-paused"; fi
+fi
 if recording_now; then
     if [ "$LIVE_UPLOAD" != on ]; then   # a live is on: leave the internet to the stream
         now_live "$waiting"
@@ -2165,6 +2210,7 @@ hold() {       # stop sending, for LIVE_PAUSE_SECONDS
 }
 pct=0
 ticks=0
+owait=""       # the other room this upload is held for
 paused=""
 waited=""
 status_pid=""
@@ -2189,15 +2235,32 @@ while kill -0 "$rclone_pid" 2>/dev/null; do
         fi
         read_presenters; send_presenters
     fi
-    if [ "$mode" = full ] && [ $(( now_s - full_t )) -ge "$LINE_SAMPLE_EVERY" ]; then   # a reading every 10 minutes
+    if [ "$mode" = full ] && [ -z "$owait" ] && [ $(( now_s - full_t )) -ge "$LINE_SAMPLE_EVERY" ]; then   # a reading every 10 minutes
         line_sample $(( sent - full_b )) $(( now_s - full_t )); full_t=$now_s; full_b=$sent
     fi
     if [ "$USR2" = starting ] && grep -q '%' "$PROGRESS" 2>/dev/null; then   # running (signals before that would stop it)
         kill -USR2 "$rclone_pid" 2>/dev/null && USR2=off                         # full speed
     fi
     clear_copied; empty_bin   # during long (live) uploads too: only API calls (each checks its own timer)
+    if [ "$OTHER_ROOMS" = on ] && [ $((ticks % 8)) -eq 0 ]; then   # another room live: hold this upload (and carry on after)
+        other=$(other_live)
+        if [ -n "$other" ] && [ "$mode" = full ]; then
+            kill -STOP "$rclone_pid" 2>/dev/null
+            if [ -z "$owait" ]; then
+                line_sample $(( sent - full_b )) $(( now_s - full_t ))
+                log "The $other room is live: the upload is held until it ends (what it has sent is kept)."
+                printf '%s' "$other" > "$APP_DIR/other-paused"; owait=$other; BUSY=1; STATUS_NOW=1
+                status_paused; NOW_LINE="The $other room is live: the upload waits until it ends"
+            fi
+        elif [ -z "$other" ] && [ -n "$owait" ]; then
+            if [ "$mode" = full ] && ! recording_now; then kill -CONT "$rclone_pid" 2>/dev/null; fi   # (its own live: handled below)
+            log "The $owait room's live has ended: the upload carries on."
+            rm -f "$APP_DIR/other-paused"; owait=""; full_t=$(date +%s); full_b=$sent
+        fi
+    fi
     if [ $((ticks % 8)) -eq 0 ]; then
-        if [ "$mode" = full ] && [ -f "$APP_DIR/guard-held" ] && ! recording_now; then   # held for a live that is already over
+        if [ "$mode" = full ] && [ -n "$owait" ]; then :   # held for another room's live (above)
+        elif [ "$mode" = full ] && [ -f "$APP_DIR/guard-held" ] && ! recording_now; then   # held for a live that is already over
             rm -f "$APP_DIR/guard-held"; kill -CONT "$rclone_pid" 2>/dev/null; log "The live has ended: the upload carries on."
         elif [ "$mode" = full ] && recording_now; then   # a live has started: slow down (or wait), never start again
             line_sample $(( sent - full_b )) $(( now_s - full_t ))
