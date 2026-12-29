@@ -95,6 +95,7 @@ PING_HOSTS="${SALSABEEL_UPLOADER_PING_HOSTS:-1.1.1.1 8.8.8.8}"
 PING="${SALSABEEL_UPLOADER_PING:-ping}"
 STATUS_IDLE_EVERY=1800   # the status note: every 30 minutes when nothing is happening,
 STATUS_BUSY_EVERY=300    # every 5 while something is (an upload, a live, Drive full)
+OFF_STATUS_EVERY="${SALSABEEL_UPLOADER_OFF_EVERY:-600}"   # switched off: every 10 minutes, and within a minute of a change
 STATUS_EVERY=$STATUS_IDLE_EVERY
 CHECKS_FOLDER="Uploader checks"
 # "Who are you?": when a live starts, a button per presenter; one click saves it (on this Mac's screen only).
@@ -542,7 +543,8 @@ send_status() {
     {
         echo "Salsabeel live uploader: status from the streaming Mac"
         echo
-        echo "Sent:               $(date '+%Y-%m-%d %H:%M') (every 5 minutes while busy, otherwise every 30, while the Mac is on and online)"
+        if [ "$ALL_OFF" = on ]; then echo "Sent:               $(date '+%Y-%m-%d %H:%M') (switched off: within a minute of a change, otherwise every $(( OFF_STATUS_EVERY / 60 )) minutes, while the Mac is on and online)"
+        else echo "Sent:               $(date '+%Y-%m-%d %H:%M') (every 5 minutes while busy, otherwise every 30, while the Mac is on and online)"; fi
         echo "Now:                ${NOW_LINE:-Nothing to upload}"
         if [ -f "$APP_DIR/live-on" ]; then   # for the live screen: sent within a minute of each change
             echo "Live:               on since $(utc_of "$(mtime "$APP_DIR/live-on")")"
@@ -550,6 +552,7 @@ send_status() {
         else
             echo "Live:               off"
         fi
+        echo "LIVE Studio:        $(studio_state)$(recording_now && echo ", recording")"
         if [ -f "$APP_DIR/last-sleep" ] && [ $(( $(date +%s) - $(mtime "$APP_DIR/last-sleep") )) -lt 86400 ]; then
             echo "Asleep:             $(cat "$APP_DIR/last-sleep")"
         fi
@@ -616,6 +619,15 @@ send_status() {
 # --- Recordings.json: which lives this Mac has, with true start and end times (28 Dec, Brandon: "is there
 # anything I can see to make sure the lives are being recorded"). bloxgroup matches it against TikTok's own
 # list of lives. Read from the files' own times only: nothing is opened, read through or shown on screen.
+studio_state() {   # LIVE Studio running? One look at the process list (no lsof): "open" or "closed"
+    if ps -axo args= 2>/dev/null | awk -v m="$RECORDER" '{ l = tolower($0) } l ~ m && l !~ /^awk / && l !~ /rclone|upload-lives|fix salsabeel/ { f = 1 } END { exit !f }'
+    then echo open; else echo closed; fi
+}
+recording_now() {   # a video in the recording folder changed in the last QUIET_MINUTES (LIVE Studio writes as it records)
+    [ -d "$WATCH_DIR" ] && [ -n "$(find "$WATCH_DIR" -maxdepth 3 -name '.*' -prune -o -type f \( -iname '*.mp4' -o -iname '*.mov' -o -iname '*.mkv' -o -iname '*.flv' \) \
+        -mmin -"$QUIET_MINUTES" -print 2>/dev/null | head -n 1)" ]
+}
+low_space() { local k; k=$(df -k "$HOME" 2>/dev/null | awk 'NR==2 {print $4}'); [ -n "$k" ] && [ "$k" -lt $(( ${SALSABEEL_UPLOADER_LOW_GB:-60} * 1048576 )) ] 2>/dev/null; }
 name_epoch() {   # "2026-12-18 13-15" (this Mac's local time, from a live's name) -> seconds; "" if it doesn't parse
     if [ "$(uname)" = "Darwin" ]; then date -j -f '%Y-%m-%d %H-%M-%S' "$1-00" '+%s' 2>/dev/null
     else date -d "$(printf '%s' "$1" | sed -E 's/ ([0-9]{2})-([0-9]{2})$/ \1:\2/')" '+%s' 2>/dev/null; fi
@@ -656,11 +668,11 @@ write_recordings_json() {   # $APP_DIR/Recordings.json, for the cloud (shape agr
     unknown=$(printf '%s\n' "$rows" | grep -cx unknown || true)
     free_kb=$(df -k "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
     if [ -n "$free_kb" ] && [ "$free_kb" -lt $(( ${SALSABEEL_UPLOADER_LOW_GB:-60} * 1048576 )) ] 2>/dev/null; then low=true; fi
-    if printf '%s\n' "$rows" | grep -q ' - .* laptop$'; then live=true; fi
+    if recording_now; then live=true; fi
     {
-        printf '{ "room": "%s", "sentAt": "%s", "version": "%s", "uploads": "%s", "live": %s, "freeGb": %s, "lowSpace": %s, "unknown": %s,\n' \
+        printf '{ "room": "%s", "sentAt": "%s", "version": "%s", "uploads": "%s", "live": %s, "studio": "%s", "noteEveryMinutes": %s, "freeGb": %s, "lowSpace": %s, "unknown": %s,\n' \
             "$ROOM" "$(utc_of "$(date +%s)")" "$(cat "$APP_DIR/VERSION" 2>/dev/null || echo unknown)" \
-            "$( [ "$ALL_OFF" = on ] && echo off || echo on )" "$live" "$(( ${free_kb:-0} / 1048576 ))" "$low" "${unknown:-0}"
+            "$( [ "$ALL_OFF" = on ] && echo off || echo on )" "$live" "$(studio_state)" "$(( $( [ "$ALL_OFF" = on ] && echo "$OFF_STATUS_EVERY" || echo "$STATUS_IDLE_EVERY" ) / 60 ))" "$(( ${free_kb:-0} / 1048576 ))" "$low" "${unknown:-0}"
         printf '  "recordings": ['
         # newest first; one in Drive that is also still on this Mac (started within 90 seconds of it) is listed once
         printf '%s\n' "$rows" | grep -v -x -e unknown -e '' | sort -k1,1nr -k4,4r |
@@ -1756,7 +1768,20 @@ maybe_ask_signin() {   # once the keys are here and it isn't switched yet: ask (
     set +m
 }
 if [ -n "$STATUS_ONLY" ]; then send_status; exit $?; fi
-if [ "$ALL_OFF" = on ]; then STATUS_EVERY=3600; NOW_LINE="Switched off: no Clock in, no windows, no uploads"; if [ ! -f "$APP_DIR/off-noted" ] || [ ! -f "$APP_DIR/status-sent" ] || [ $(( $(date +%s) - $(mtime "$APP_DIR/status-sent") )) -ge 3600 ]; then send_status >/dev/null 2>&1 && touch "$APP_DIR/off-noted"; fi; exit 0; fi
+if [ "$ALL_OFF" = on ]; then   # switched off: nothing uploads or shows. The note and Recordings.json still go, within a minute
+    # of a change (recording started or stopped, LIVE Studio opened or closed, low space) and otherwise every
+    # OFF_STATUS_EVERY (29 Dec, Brandon: "I want to know as soon as something goes wrong"). Files and the process list only.
+    NOW_LINE="Switched off: no Clock in, no windows, no uploads"
+    state="recording=$(recording_now && echo yes || echo no) studio=$(studio_state) low=$(low_space && echo yes || echo no)"
+    last=$(cat "$APP_DIR/off-state" 2>/dev/null)
+    if [ "$state" != "$last" ] || [ ! -f "$APP_DIR/status-sent" ] || [ $(( $(date +%s) - $(mtime "$APP_DIR/status-sent") )) -ge "$OFF_STATUS_EVERY" ]; then
+        if send_status >/dev/null 2>&1; then   # one try; a failed one goes again next minute
+            if [ -n "$last" ] && [ "$state" != "$last" ]; then log "Switched off, a change: $last -> $state (note sent)"; fi
+            echo "$state" > "$APP_DIR/off-state"
+        fi
+    fi
+    exit 0
+fi
 if [ "${1:-}" = --signin-window ]; then signin_window "${2:-ask}"; exit 0; fi   # (a check: the window on its own)
 if [ "${1:-}" = --clock-in-helper ]; then clock_in_helper; exit 0; fi
 follow_live_studio
