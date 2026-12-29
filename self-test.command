@@ -431,7 +431,7 @@ setup "$DRIVE"
 # Uploading during a live: slowly, watching the line, and never the live recording itself
 cat > "$ROOT/trickle-rclone" <<EOF
 #!/bin/bash
-if [ "\$1" = move ]; then exec "$RCLONE" "\$@" --disable Move; fi   # copy for real, so the speed cap shows
+if [ "\$1" = move ]; then exec "$RCLONE" "\$@" --disable Move,Copy; fi   # copy for real, so the speed cap shows (a Mac's own Copy is an instant clone)
 if [ "\$1" = rc ]; then   # like newer rclone (the Mac's): changing the speed needs a login
     case " \$* " in *" --user salsabeel --pass "*) ;; *)
         echo 'Failed to rc: operation "core/bwlimit" failed: authentication must be set up on the rc server to use "core/bwlimit"' >&2; exit 1 ;; esac
@@ -441,7 +441,8 @@ EOF
 chmod +x "$ROOT/trickle-rclone"
 trickle_setup() { printf 'WATCH_DIR=%q\nDEST=%q\nRCLONE=%q\nUPDATE_URL=""\n%s\n' "$REC" "$DRIVE" "$ROOT/trickle-rclone" "$1" > "$ROOT/app/config.sh"; }
 start_live() {   # a pretend LIVE Studio, recording to $REC/on_air.mp4
-    head -c 4096 /dev/zero > "$REC/on_air.mp4"; ago "$REC/on_air.mp4" 10
+    head -c 4096 /dev/zero > "$REC/on_air.mp4"; ago "$REC/on_air.mp4" 30   # (on a Mac this also sets its creation time: a live
+                                                                          #  of 20 minutes by the time stop_live's "10" is set, not a test)
     printf '#!/bin/bash\nexec 3>>"%s"\nwhile :; do sleep 1 3>&-; done\n' "$REC/on_air.mp4" > "$ROOT/fakerec$$x/rec"
     bash "$ROOT/fakerec$$x/rec" & recpid=$!; sleep 1
 }
@@ -1115,12 +1116,12 @@ for i in $(seq 1 40); do [ -f "$ROOT/shown-at" ] && break; sleep 0.1; done
 shown_ms=$(( $(cat "$ROOT/shown-at" 2>/dev/null || echo 99999999999999) - made ))
 check "offline, uploader not running: a recording appears and \"Clock in\" shows in $shown_ms ms (under 1 second), with the names" \
       '[ "$shown_ms" -ge 0 ] && [ "$shown_ms" -lt 1000 ] && [ "$(cat "$ROOT/standby-names")" = "Alice Bea Cara" ] && grep -q "Live started (file \"$REC/fresh live.mp4\")" "$ROOT/test.log"'
-for i in $(seq 1 20); do grep -q "(clicked)" "$ROOT/test.log" && break; sleep 0.5; done
+for i in $(seq 1 20); do grep -q "(clicked)" "$ROOT/test.log" && [ -s "$ROOT/chimes" ] && break; sleep 0.5; done   # (the chime plays on its own, never holding the window up: on a Mac it can land after the tap)
 check "... the log says whether it really showed (here: covered on both screens, LIVE Studio in front)" \
       'grep -q "\"Clock in\" is NOT visible: macOS says it is covered on all 2 screens (in front: TikTok LIVE Studio)" "$ROOT/test.log" && grep -q "Asked \"Clock in\" (shown at once: it was ready)" "$ROOT/test.log"'
 check "... the name tapped on it is saved on this Mac with the time, the chime played, and nothing went online" \
       'grep -q "Alice.*(clicked)" "$ROOT/test.log" && grep -qx Alice "$ROOT/app/presenters/"*.names && [ -s "$ROOT/app/presenters/"*.at ] && [ -s "$ROOT/chimes" ] && [ ! -e "$ROOT/offline-calls" ]'
-ago "$REC/fresh live.mp4" 10; rm -f "$ROOT/app/live-on" "$ROOT/shown-at"
+ago "$REC/fresh live.mp4" 30; ago "$REC/fresh live.mp4" 10; rm -f "$ROOT/app/live-on" "$ROOT/shown-at"   # (a 20-minute live on a Mac too)
 for i in $(seq 1 60); do [ -f "$ROOT/app/standby/trigger.ready" ] && [ ! -e "$ROOT/app/standby/trigger" ] && break; sleep 0.25; done
 check "after the live: a fresh window is loaded and waiting for the next one" \
       '[ -f "$ROOT/app/standby/trigger.ready" ] && [ ! -e "$ROOT/app/standby/trigger" ] && kill -0 "$(cat "$ROOT/app/standby/pid")"'
