@@ -192,26 +192,22 @@ sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1"; else s
 LEAVE_ON="Please leave the Mac on, with the lid open, until this says done. You can carry on using it."
 FILES_LABEL=""
 write_status() {   # state badge heading message percent detail title
+    # One pass with awk: bash 3.2 (the Mac's) takes about a second per ${page//...} on this 26 KB page, so the old way
+    # took 8-9 s per write on a Mac (29 Dec, found by the self-test on GitHub's macOS machine). Same result, in ms.
     [ -f "$TEMPLATE" ] || return 0
-    local page refresh='<meta http-equiv="refresh" content="3">'
+    local refresh='<meta http-equiv="refresh" content="3">' notice=""
     if [ "$1" = "done" ]; then refresh=""; fi
-    page=$(cat "$TEMPLATE")
-    page=${page//__REFRESH__/$refresh}
-    page=${page//__STATE__/$1}
-    page=${page//__BADGE__/$2}
-    page=${page//__HEADING__/$3}
-    page=${page//__MESSAGE__/$4}
-    page=${page//__PERCENT__/$5}
-    page=${page//__DETAIL__/$6}
-    page=${page//__TITLE__/$7}
-    page=${page//__FILE__/$FILES_LABEL}
-    local notice=""
     if [ -n "$(find "${READY:-/nonexistent}" -type f ! -name '.*' 2>/dev/null | head -n 1)" ]; then
         notice="Please leave the laptop open after the last live until uploads say Done"
     fi
-    page=${page//__NOTICE__/$notice}
-    page=${page//__LINE__/Line: $(line_report 2>/dev/null)}
-    printf '%s\n' "$page" > "$PAGE.tmp" && mv -f "$PAGE.tmp" "$PAGE"
+    S_REFRESH=$refresh S_STATE=$1 S_BADGE=$2 S_HEADING=$3 S_MESSAGE=$4 S_PERCENT=$5 S_DETAIL=$6 S_TITLE=$7 \
+    S_FILE=${FILES_LABEL:-} S_NOTICE=$notice S_LINE="Line: $(line_report 2>/dev/null)" awk '
+        BEGIN { n = split("REFRESH STATE BADGE HEADING MESSAGE PERCENT DETAIL TITLE FILE NOTICE LINE", key, " ") }
+        { for (i = 1; i <= n; i++) {   # (index, not sub: the values may hold & or \\, which sub would read as special)
+              tok = "__" key[i] "__"; val = ENVIRON["S_" key[i]]; out = ""; rest = $0
+              while ((p = index(rest, tok)) > 0) { out = out substr(rest, 1, p - 1) val; rest = substr(rest, p + length(tok)) }
+              $0 = out rest }
+          print }' "$TEMPLATE" > "$PAGE.tmp" && mv -f "$PAGE.tmp" "$PAGE"
 }
 open_page() { [ "$ON_SCREEN" = on ] || return 0; "$OPEN_PAGE" "$PAGE" >/dev/null 2>&1 || true; boot_id > "$APP_DIR/page-opened-boot"; }
 human_size() {   # "8.027 MiB" -> "8 MB", "1.234 GiB" -> "1.2 GB"
