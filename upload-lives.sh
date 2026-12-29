@@ -145,7 +145,7 @@ shopt -u patsub_replacement 2>/dev/null || true
 # config.sh sets WATCH_DIR, DEST (an rclone destination, e.g. "salsabeel-drive:Salsabeel lives") and RCLONE,
 # and may set ONLY_NEW_SINCE and UPDATE_URL ("" turns updates off).
 # (The self-test keeps its own PATH: its stand-ins, a pretend osascript, caffeinate ..., must be found, and the real ones
-# must stay out of reach. 29 Dec: on a Mac this line had put the real /usr/bin/osascript back in front of them.)
+# must stay out of reach. 29 Dec: on a Mac this line had put the real osascript, in the system folder, back in front of them.)
 if [ -z "${SALSABEEL_UPLOADER_TEST:-}" ]; then PATH="/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"; fi
 mkdir -p "$(dirname "$LOG")" "$APP_DIR"
 log() { printf '%s  %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG"; }
