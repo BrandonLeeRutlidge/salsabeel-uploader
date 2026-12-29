@@ -1,0 +1,20 @@
+name: Mac debug
+# Branch-only diagnostics for the Mac self-test (no keys; stand-ins only).
+on:
+  push:
+    branches: [macos-check]
+  workflow_dispatch:
+jobs:
+  debug:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: rclone (the laptops' pinned build)
+        run: |
+          v=v1.75.2; z="rclone-$v-osx-arm64.zip"
+          curl -fsSLO "https://downloads.rclone.org/$v/$z"
+          curl -fsSL "https://downloads.rclone.org/$v/SHA256SUMS" | grep " $z\$" | shasum -a 256 -c -
+          unzip -q "$z" && sudo install -m 755 "rclone-$v-osx-arm64/rclone" /usr/local/bin/rclone
+      - name: Debug scripts
+        run: for f in debug-*.command; do echo "######## $f"; bash "./$f" || true; done

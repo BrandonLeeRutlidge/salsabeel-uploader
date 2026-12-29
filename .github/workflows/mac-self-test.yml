@@ -3,6 +3,7 @@ name: Mac self-test
 # It uses only its own stand-ins: no Google sign-in, no keys. rclone is the laptops' own pinned build.
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 jobs:
@@ -17,8 +18,5 @@ jobs:
           curl -fsSLO "https://downloads.rclone.org/$v/$z"
           curl -fsSL "https://downloads.rclone.org/$v/SHA256SUMS" | grep " $z\$" | shasum -a 256 -c -
           unzip -q "$z" && sudo install -m 755 "rclone-$v-osx-arm64/rclone" /usr/local/bin/rclone && rclone version | head -1
-      - name: Debug (branch only)
-        if: hashFiles('debug-*.command') != ''
-        run: for f in debug-*.command; do echo "######## $f"; bash "./$f" || true; done
       - name: Self-test
         run: bash ./self-test.command

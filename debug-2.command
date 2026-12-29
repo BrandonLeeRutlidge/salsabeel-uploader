@@ -84,57 +84,12 @@ mtime_of() { if [ "$(uname)" = "Darwin" ]; then stat -f %m "$1"; else stat -c %Y
 NOTE="$DRIVE/Uploader checks/Mac status.txt"
 now_is() { grep -qxF "Now:                $2" "$1"; }   # note "sentence": the note's Now: line, word for word
 
-echo "Salsabeel live uploader: self-test"
-head -c 4096 /dev/zero > "$REC/record_finished.mp4";  ago "$REC/record_finished.mp4" 10
-head -c 4096 /dev/zero > "$REC/record_live.mp4";      ago "$REC/record_live.mp4" 10
-head -c 4096 /dev/zero > "$REC/record_just_stopped.mov"; agos "$REC/record_just_stopped.mov" 100
-echo "notes" > "$REC/notes.txt"
-mkdir -p "$REC/Ready to upload"; echo x > "$REC/Ready to upload/.DS_Store"
 
-exec 3>>"$REC/record_live.mp4"          # held open, as LIVE Studio does while it records
+echo "===== DEBUG 2: where one uploader run spends its time on a Mac"
+head -c 4096 /dev/zero > "$REC/one.mp4"; ago "$REC/one.mp4" 10
 setup "$DRIVE"
-bash ./upload-lives.sh
-exec 3>&-
-
-check "a finished recording reaches Google Drive with a date-and-time name" \
-      '[ "$(count "$DRIVE" "Salsabeel live ????-??-?? ??-??.mp4")" = 1 ]'
-check "it is gone from the recording folder" '[ ! -e "$REC/record_finished.mp4" ]'
-check "a recording still in progress is left alone" '[ -e "$REC/record_live.mp4" ]'
-check "a recording that only just stopped waits a few minutes" '[ -e "$REC/record_just_stopped.mov" ]'
-check "a file that is not a video is left alone" '[ -e "$REC/notes.txt" ]'
-check "hidden Mac files are not uploaded" '[ "$(count "$DRIVE" ".*")" = 0 ]'
-check "the status page popped up when the live finished" '[ "$(opened)" = 1 ]'
-check "the status page ends on \"done\" and stops refreshing" \
-      'grep -q "The live is in Google Drive" "$PAGE" && ! grep -q "http-equiv=\"refresh\"" "$PAGE"'
-rm -f "$REC/record_live.mp4"            # the "live" has stopped; clear it so the counts below stay simple
-
-head -c 4096 /dev/zero > "$REC/again_a.mp4"; ago "$REC/again_a.mp4" 10
-head -c 4096 /dev/zero > "$REC/again_b.mp4"; ago "$REC/again_b.mp4" 10
-printf '[offline]\ntype = http\nurl = http://127.0.0.1:9/\n' > "$ROOT/offline.conf"
-setup "offline:Salsabeel lives"   # signed in, but Google Drive can't be reached
-rm -f "$ROOT/app/status-sent"
-RCLONE_CONFIG="$ROOT/offline.conf" bash ./upload-lives.sh 2>/dev/null
-check "when the upload fails, the recordings wait in \"Ready to upload\"" \
-      '[ "$(count "$REC/Ready to upload" "Salsabeel live *.mp4")" = 2 ]'
-check "the page says it is waiting, tells them to leave the Mac on, and keeps refreshing" \
-      'grep -q "Waiting for the internet" "$PAGE" && grep -q "leave the Mac on" "$PAGE" && grep -q "http-equiv=\"refresh\"" "$PAGE"'
-check "offline: the note's Now line says \"Waiting for the internet\"" \
-      'now_is "$ROOT/app/Mac status.txt" "Waiting for the internet"'
-setup "$DRIVE"
-bash ./upload-lives.sh; bash ./upload-lives.sh             # one file per run, oldest first
-check "the next tries upload them, one at a time, and two recordings never share a name" \
-      '[ "$(count "$DRIVE" "Salsabeel live *.mp4")" = 3 ] && [ "$(count "$REC/Ready to upload" "*.mp4")" = 0 ]'
-check "a retry does not pop the page up again (it is already open)" '[ "$(opened)" = 2 ]'
-echo stale > "$ROOT/app/page-opened-boot"; head -c 4096 /dev/zero > "$REC/Ready to upload/after-restart.mp4"
-bash ./upload-lives.sh
-check "after a restart mid-upload, the page pops up again" '[ "$(opened)" = 3 ]'
-
-check "a status note for Brandon is in Google Drive, with the end of the log" \
-      'grep -q "Waiting to upload:  0" "$DRIVE/Uploader checks/Mac status.txt" && grep -q "Uploading" "$DRIVE/Uploader checks/Mac status.txt"'
-check "the note has a Now line straight after Sent, padded like the rest: \"Nothing to upload\"" \
-      'grep -A1 "^Sent: " "$NOTE" | tail -n 1 | grep -qx "Now:                Nothing to upload"'
-
-echo "===== DEBUG: test.log"; cat "$ROOT/test.log"
-echo "===== DEBUG: Drive Uploader checks"; ls -la "$DRIVE/Uploader checks"
-echo "===== DEBUG: app note"; cat "$ROOT/app/Mac status.txt" | head -30
-echo "===== DEBUG: rclone"; "$RCLONE" version | head -2
+for pass in 1 2; do
+  t0=$(date +%s); PS4='+ $SECONDS ' bash -x ./upload-lives.sh 2> "$ROOT/trace"; t1=$(date +%s)
+  echo "pass $pass: $((t1 - t0)) s"
+  awk '{ s=$2; if (s != last && NR > 1) print "  jump to " s " s after: " prev; last=s; prev=substr($0,1,160) }' "$ROOT/trace" | head -40
+done
