@@ -1116,7 +1116,7 @@ for i in $(seq 1 40); do [ -f "$ROOT/shown-at" ] && break; sleep 0.1; done
 shown_ms=$(( $(cat "$ROOT/shown-at" 2>/dev/null || echo 99999999999999) - made ))
 check "offline, uploader not running: a recording appears and \"Clock in\" shows in $shown_ms ms (under 1 second), with the names" \
       '[ "$shown_ms" -ge 0 ] && [ "$shown_ms" -lt 1000 ] && [ "$(cat "$ROOT/standby-names")" = "Alice Bea Cara" ] && grep -q "Live started (file \"$REC/fresh live.mp4\")" "$ROOT/test.log"'
-for i in $(seq 1 20); do grep -q "(clicked)" "$ROOT/test.log" && break; sleep 0.5; done
+for i in $(seq 1 20); do grep -q "(clicked)" "$ROOT/test.log" && [ -s "$ROOT/chimes" ] && break; sleep 0.5; done   # (the chime plays on its own, never holding the window up: on a Mac it can land after the tap)
 check "... the log says whether it really showed (here: covered on both screens, LIVE Studio in front)" \
       'grep -q "\"Clock in\" is NOT visible: macOS says it is covered on all 2 screens (in front: TikTok LIVE Studio)" "$ROOT/test.log" && grep -q "Asked \"Clock in\" (shown at once: it was ready)" "$ROOT/test.log"'
 check "... the name tapped on it is saved on this Mac with the time, the chime played, and nothing went online" \
