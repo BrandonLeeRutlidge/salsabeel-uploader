@@ -161,7 +161,9 @@ if [ "$(uname)" = "Darwin" ]; then
 else
     mtime() { stat -c %Y "$1"; }
     fsize() { stat -c %s "$1"; }
-    btime() { local b; b=$(stat -c %W "$1"); if [ "${b:-0}" -le 0 ]; then b=$(stat -c %Y "$1"); fi; echo "$b"; }
+    btime() { local b; b=$(stat -c %W "$1"); if [ "${b:-0}" -le 0 ]; then b=$(stat -c %Y "$1"); fi
+              if [ -n "${SALSABEEL_UPLOADER_BTIMES:-}" ] && [ -f "$SALSABEEL_UPLOADER_BTIMES/${1##*/}" ]; then b=$(cat "$SALSABEEL_UPLOADER_BTIMES/${1##*/}"); fi
+              echo "$b"; }   # (Linux only, for the self-test: a creation time can't be set here, as it can on a Mac)
     stamp() { date -d "@$1" '+%Y-%m-%d %H-%M'; }
     boot_id() { cat /proc/sys/kernel/random/boot_id 2>/dev/null || echo none; }
     OPEN_PAGE="${SALSABEEL_UPLOADER_OPEN:-:}"
@@ -602,10 +604,76 @@ send_status() {
     if "$RCLONE" copyto "$note" "$DEST/$CHECKS_FOLDER/Mac status.txt" --contimeout 15s --timeout 60s \
            --retries 1 --low-level-retries 2 >/dev/null 2>&1; then
         touch "$APP_DIR/status-sent"
+        if write_recordings_json 2>/dev/null; then   # beside it; a failure here never holds up the note
+            "$RCLONE" copyto "$APP_DIR/Recordings.json" "$DEST/$CHECKS_FOLDER/Recordings.json" --contimeout 15s --timeout 60s \
+                --retries 1 --low-level-retries 2 >/dev/null 2>&1 || true
+        fi
         return 0
     fi
     touch "$APP_DIR/status-due"
     return 1
+}
+# --- Recordings.json: which lives this Mac has, with true start and end times (28 Dec, Brandon: "is there
+# anything I can see to make sure the lives are being recorded"). bloxgroup matches it against TikTok's own
+# list of lives. Read from the files' own times only: nothing is opened, read through or shown on screen.
+name_epoch() {   # "2026-12-18 13-15" (this Mac's local time, from a live's name) -> seconds; "" if it doesn't parse
+    if [ "$(uname)" = "Darwin" ]; then date -j -f '%Y-%m-%d %H-%M-%S' "$1-00" '+%s' 2>/dev/null
+    else date -d "$(printf '%s' "$1" | sed -E 's/ ([0-9]{2})-([0-9]{2})$/ \1:\2/')" '+%s' 2>/dev/null; fi
+}
+recordings_rows() {   # one line per recording: start end-or-"-" MB where; "unknown" for one whose times can't be trusted
+    local f s e t mb n name iso
+    t=$(date +%s)
+    { recordings; find "$READY" -maxdepth 1 -type f ! -name '.*' 2>/dev/null
+      if [ -s "$FOLLOW" ]; then cat "$FOLLOW"; fi; } | sort -u | while IFS= read -r f; do
+        is_video "$f" && [ -f "$f" ] || continue
+        s=$(btime "$f"); e=$(mtime "$f"); mb=$(( $(fsize "$f") / 1048576 ))
+        [ "$mb" -ge "$MIN_LIVE_MB" ] || continue   # a test (or the first seconds of a live)
+        if [ -z "$s" ] || [ "$s" -le 0 ] || [ "$e" -lt "$s" ] || [ "$e" -gt $(( t + 600 )) ] || [ $(( e - s )) -gt 43200 ]; then
+            echo unknown; continue
+        fi
+        if [ $(( t - e )) -lt $(( QUIET_MINUTES * 60 )) ]; then echo "$s - $mb laptop"; continue; fi   # still recording
+        [ $(( e - s )) -ge "$MIN_LIVE_SECONDS" ] || continue   # a test
+        echo "$s $e $mb laptop"
+    done
+    # In Google Drive (the cloud renames what it takes to "Copied - ..." and then deletes it): start from the
+    # name (to the minute), end from the file's own last change, which rclone keeps
+    "$RCLONE" lsjson "$DEST" --files-only --no-mimetype --contimeout 15s --timeout 30s 2>/dev/null |
+        sed -n 's/.*"Name":"\([^"]*\)","Size":\([0-9]*\),"ModTime":"\([^"]*\)".*/\1|\2|\3/p' |
+        while IFS='|' read -r name n iso; do
+            is_video "$name" || continue
+            case "$name" in "Copied - "*) continue ;; "$PREFIX "*) ;; *) continue ;; esac
+            mb=$(( n / 1048576 )); [ "$mb" -ge "$MIN_LIVE_MB" ] || continue
+            s=$(name_epoch "$(printf '%s' "$name" | sed -nE 's/^.* ([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}-[0-9]{2}).*$/\1/p')")
+            e=""; case "$iso" in *Z) iso="${iso%Z}"; e=$(iso_epoch "${iso%%.*}Z") ;; esac   # (Drive gives UTC; anything else: unknown)
+            if [ -z "$s" ] || [ -z "$e" ] || [ "$e" -lt "$s" ] || [ $(( e - s )) -gt 43200 ]; then echo unknown; continue; fi
+            [ $(( e - s )) -ge "$MIN_LIVE_SECONDS" ] || continue
+            echo "$s $e $mb drive"
+        done
+}
+write_recordings_json() {   # $APP_DIR/Recordings.json, for the cloud (shape agreed with bloxgroup: keep it, or tell them first)
+    local rows unknown live=false free_kb low=false
+    rows=$(recordings_rows)
+    unknown=$(printf '%s\n' "$rows" | grep -cx unknown || true)
+    free_kb=$(df -k "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
+    if [ -n "$free_kb" ] && [ "$free_kb" -lt $(( ${SALSABEEL_UPLOADER_LOW_GB:-60} * 1048576 )) ] 2>/dev/null; then low=true; fi
+    if printf '%s\n' "$rows" | grep -q ' - .* laptop$'; then live=true; fi
+    {
+        printf '{ "room": "%s", "sentAt": "%s", "version": "%s", "uploads": "%s", "live": %s, "freeGb": %s, "lowSpace": %s, "unknown": %s,\n' \
+            "$ROOM" "$(utc_of "$(date +%s)")" "$(cat "$APP_DIR/VERSION" 2>/dev/null || echo unknown)" \
+            "$( [ "$ALL_OFF" = on ] && echo off || echo on )" "$live" "$(( ${free_kb:-0} / 1048576 ))" "$low" "${unknown:-0}"
+        printf '  "recordings": ['
+        # newest first; one in Drive that is also still on this Mac (started within 90 seconds of it) is listed once
+        printf '%s\n' "$rows" | grep -v -x -e unknown -e '' | sort -k1,1nr -k4,4r |
+            awk '$4 == "laptop" { L[NR] = $1 } { r[NR] = $0; s[NR] = $1; w[NR] = $4 }
+                 END { for (i = 1; i <= NR; i++) { if (w[i] == "drive") { d = 0; for (j in L) { x = L[j] - s[i]; if (x < 0) x = -x; if (x <= 90) d = 1 } if (d) continue }
+                       print r[i] } }' | head -n 100 |
+            { first=1; while read -r s e mb where; do
+                  if [ -z "$first" ]; then printf ','; fi; first=""
+                  if [ "$e" = - ]; then e=null; else e="\"$(utc_of "$e")\""; fi
+                  printf '\n    { "start": "%s", "end": %s, "mb": %s, "where": "%s" }' "$(utc_of "$s")" "$e" "$mb" "$where"
+              done; }
+        printf '\n  ] }\n'
+    } > "$APP_DIR/Recordings.json"
 }
 status_if_due() {
     local sent="$APP_DIR/status-sent"
