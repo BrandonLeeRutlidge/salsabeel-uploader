@@ -1,0 +1,17 @@
+name: Mac self-test
+# The uploader's own self-test on a real Mac (GitHub's macOS machines are free for public repositories).
+# It uses only its own stand-ins: no Google sign-in, no keys. Runs on every push, before a release reaches main.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  self-test:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install rclone
+        run: brew install rclone
+      - name: Self-test
+        run: bash ./self-test.command
