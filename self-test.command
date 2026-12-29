@@ -284,6 +284,10 @@ rm -f "$ROOT/app/cleared-checked"
 bash "$ROOT/app/upload-lives.sh"
 check "a live Brandon's PC has copied is deleted from this Drive, and nothing else" \
       '[ ! -e "$DRIVE/Copied - Salsabeel live 2026-11-09 18-00.mp4" ] && [ -e "$DRIVE/Salsabeel live 2026-11-10 18-00.mp4" ]'
+head -c 4096 /dev/zero > "$DRIVE/Copied - Salsabeel live 2026-11-09 19-00.mp4"; bash "$ROOT/app/upload-lives.sh"
+check "... one taken a minute later waits for the next look" '[ -e "$DRIVE/Copied - Salsabeel live 2026-11-09 19-00.mp4" ]'
+ago "$ROOT/app/cleared-checked" 3; bash "$ROOT/app/upload-lives.sh"
+check "... and the next look is 2 minutes later, not a day (29 Dec: a second CLEAR_EVERY nearly made it a day)" '[ ! -e "$DRIVE/Copied - Salsabeel live 2026-11-09 19-00.mp4" ]'
 bash "$ROOT/app/upload-lives.sh" --status-now
 check "the status note says how many lives wait in Drive for the cloud" \
       'grep -q "not yet taken by the cloud: [1-9]" "$DRIVE/Uploader checks/Mac status.txt"'
@@ -1277,7 +1281,7 @@ c_done="{ \"start\": \"$(utc $(( T - 5400 )))\", \"end\": \"$(utc $(( T - 1800 )
 c_grow="{ \"start\": \"$(utc $(( T - 1200 )))\", \"end\": null, \"mb\": 2, \"where\": \"laptop\" }"
 c_drive="{ \"start\": \"$(utc "$d0")\", \"end\": \"$(utc $(( d0 + 10800 )))\", \"mb\": 2, \"where\": \"drive\" }"
 check "switched off: Recordings.json goes beside the note, with the room, uploads off, free space and the version" \
-      '[ -f "$J" ] && grep -q "^{ \"room\": \"salsabeel\", \"sentAt\": \"20..-..-..T..:..:..Z\", \"version\": \"[^\"]*\", \"uploads\": \"off\", \"live\": true, \"studio\": \"closed\", \"noteEveryMinutes\": 10, \"freeGb\": [0-9]*, \"lowSpace\": \(true\|false\), \"unknown\": $unknown_want,$" "$J"'
+      '[ -f "$J" ] && grep -q "^{ \"room\": \"salsabeel\", \"sentAt\": \"20..-..-..T..:..:..Z\", \"version\": \"[^\"]*\", \"uploads\": \"off\", \"live\": true, \"studio\": \"closed\", \"noteEveryMinutes\": 10, \"freeGb\": [0-9]*, \"lowSpace\": \(true\|false\), \"unknown\": $unknown_want, \"clearing\": \"on\",$" "$J"'
 check "... a finished recording with its true start (created) and end (last change)" 'grep -qF "$c_done" "$J"'
 check "... one still recording has no end yet (and makes \"live\": true)" 'grep -qF "$c_grow" "$J"'
 check "... one in Drive: start from its name, end from its last change; the cloud's \"Copied -\" left out" \
@@ -1285,7 +1289,7 @@ check "... one in Drive: start from its name, end from its last change; the clou
 check "... the same live on the Mac and in Drive is listed once; tests and tiny files left out" \
       '[ "$(grep -c "\"start\"" "$J")" = 3 ] && ! grep -q "\"mb\": 0" "$J"'
 check "... newest first, and no file names" \
-      '[ "$(grep -n "\"where\": \"laptop\"" "$J" | head -n 1 | cut -d: -f1)" -lt "$(grep -n "\"where\": \"drive\"" "$J" | cut -d: -f1)" ] && grep -n "\"end\": null" "$J" | grep -q "^3:" && ! grep -qiE "\.mp4|done|growing|Salsabeel live" "$J"'
+      '[ "$(grep -n "\"where\": \"laptop\"" "$J" | head -n 1 | cut -d: -f1)" -lt "$(grep -n "\"where\": \"drive\"" "$J" | cut -d: -f1)" ] && sed -n "/\"recordings\": \[/{n;p;}" "$J" | grep -q "\"end\": null" && ! grep -qiE "\.mp4|done|growing|Salsabeel live" "$J"'
 if command -v python3 >/dev/null 2>&1 && [ "$(uname)" != "Darwin" ]; then   # (never on a Mac: its python3 may ask to install tools)
     check "... it is valid JSON" 'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert len(d[\"recordings\"]) == 3" "$J"'
 fi
@@ -1336,8 +1340,109 @@ sleep 3
 check "switched off with ON_SCREEN and Clock in forced on, LIVE Studio open and a recording growing: nothing asked or opened, no live-on, no \"Live started\"" \
       '[ ! -e "$ROOT/asked-off" ] && [ ! -e "$ROOT/app/live-on" ] && ! grep -q "Live started" "$ROOT/test.log" && [ "$(opened)" = "$opened_before" ] && grep -q "^LIVE Studio: *open, recording$" "$NOTE"'
 kill "$fakestudio" 2>/dev/null; wait "$fakestudio" 2>/dev/null; rm -f "$REC/Growing_off.mp4" "$ROOT/app/presenters.txt" "$ROOT/app/off-state"
+# Clearing old recordings when low on space (29 Dec, Brandon: "Delete oldest when low"). Every case would delete the wrong
+# thing if its rule were missing. Sizes are sparse files; free space comes from a file; times are made up.
+CK="$ROOT/app"; OUT="$ROOT/outside"; T=$(date +%s)
+cl_reset() { find "$REC" -mindepth 1 -maxdepth 1 ! -name "Ready to upload" -exec rm -rf {} + 2>/dev/null; rm -rf "$REC/Ready to upload" "$OUT" "$ROOT/btimes"; mkdir -p "$REC/Ready to upload" "$OUT"
+             rm -f "$CK/low-since" "$CK/low-seen" "$CK/clear-unhelped" "$CK/clear-last" "$CK/cleared.tsv" "$CK/clear-none-noted" "$CK/clear-refused" "$CK/off-state" "$CK/uploads-on-since"; : > "$ROOT/test.log"; }
+mkrec() {   # name end-days-ago length-hours GB [folder]
+    local f="${5:-$REC}/$1" e=$(( T - $2 * 86400 ))
+    dd if=/dev/zero of="$f" bs=1 count=0 seek=$(( $4 * 1073741824 )) 2>/dev/null; born "$f" $(( e - $3 * 3600 )); at "$f" "$e"
+}
+free_gb() { echo $(( $1 * 1048576 )) > "$ROOT/freekb"; }
+low_for() { touch "$CK/low-since" "$CK/low-seen"; ago "$CK/low-since" "$1"; }   # minutes (and read a minute ago)
+clrun() { env SALSABEEL_UPLOADER_ALL_OFF=on SALSABEEL_UPLOADER_FREE_KB_FILE="$ROOT/freekb" SALSABEEL_UPLOADER_BTIMES="$ROOT/btimes" \
+              SALSABEEL_UPLOADER_MIN_LIVE_MB=100 "$@" bash "$CK/upload-lives.sh"; rm -f "$CK/clear-first"; }   # (the files change between runs here)
+there() { [ -e "$REC/$1" ]; }
+J="$DRIVE/Uploader checks/Recordings.json"
+rm -f "$CK/off-state"
+
+cl_reset; mkrec a.mp4 20 3 10; mkrec b.mp4 15 3 10; free_gb 40; low_for 40
+clrun SALSABEEL_UPLOADER_CLEAR_OLD=off
+check "clearing: switched off (CLEAR_OLD=off), nothing is deleted, however low, and the note says so" \
+      'there a.mp4 && there b.mp4 && grep -q "^Clearing old: *off$" "$NOTE" && grep -q "\"clearing\": \"off\"" "$J" && grep -q "^Low space: *yes" "$NOTE"'
+
+cl_reset; mkrec a.mp4 20 3 10; free_gb 40; low_for 5
+clrun
+check "... low for only 5 minutes (a wobble): nothing" 'there a.mp4 && [ ! -s "$CK/cleared.tsv" ]'
+free_gb 70; clrun
+check "... one reading back above 60 GB starts the 30 minutes again" '[ ! -e "$CK/low-since" ]'
+free_gb 40; low_for 40; ago "$CK/low-since" 40; free_gb 70; clrun; free_gb 40; clrun
+check "... (so a dip, a rise and a dip again: still nothing)" 'there a.mp4'
+low_for 600; ago "$CK/low-seen" 540; clrun
+check "... low last night and low again now, asleep in between (2 readings 9 hours apart): nothing, the 30 minutes start again" \
+      'there a.mp4 && [ $(( $(date +%s) - $(mtime_of "$CK/low-since") )) -lt 120 ]'
+
+cl_reset; mkrec c.mp4 3 3 10; mkrec d.mp4 5 3 10; free_gb 40; low_for 40; rm -f "$CK/off-state"
+clrun
+check "... everything from the last 7 days: nothing deleted, and \"Low space: yes\" stays (the app's alert rings)" \
+      'there c.mp4 && there d.mp4 && grep -q "^Low space: *yes" "$NOTE" && grep -q "\"lowSpace\": true" "$J" && grep -q "\"nextToClear\": null" "$J" && grep -q "no recording is old enough to clear" "$ROOT/test.log"'
+free_gb 70; clrun; free_gb 40; low_for 40; clrun
+check "... and after space was fine in between, the second time is logged too" '[ "$(grep -c "no recording is old enough" "$ROOT/test.log")" = 2 ]'
+
+cl_reset; mkrec "old one.mp4" 20 3 10; mkrec "older \"quoted\" it's.mp4" 25 3 10; mkrec three.mp4 10 3 10; mkrec new.mp4 2 3 10
+free_gb 58; rm -f "$CK/off-state"; clrun
+check "... before it is low: the note and Recordings.json say what it would clear first (the oldest by end), and \"Low space: no\" while clearing can help" \
+      'grep -q "^Clearing old: *on" "$NOTE" && grep -q "^Next to clear: *recorded $(utc $(( T - 25 * 86400 - 10800 ))) to $(utc $(( T - 25 * 86400 )))," "$NOTE" &&
+       grep -qF "\"nextToClear\": { \"start\": \"$(utc $(( T - 25 * 86400 - 10800 )))\", \"end\": \"$(utc $(( T - 25 * 86400 )))\" }" "$J" && grep -q "^Low space: *no (under 60 GB, but clearing" "$NOTE" && grep -q "\"lowSpace\": false" "$J"'
+low_for 40; rm -f "$CK/off-state"; clrun
+check "... low for 30 minutes: only the fewest oldest that reach 75 GB go (2 of 10 GB for 17 GB), names with spaces and quotes too" \
+      '! there "older \"quoted\" it'"'"'s.mp4" && ! there "old one.mp4" && there three.mp4 && there new.mp4 && [ "$(grep -c . "$CK/cleared.tsv")" = 2 ]'
+check "... each delete is logged with its name, start, end and size" \
+      'grep -q "Cleared (deleted for good, low on space): \"old one.mp4\", recorded $(utc $(( T - 20 * 86400 - 10800 ))) to $(utc $(( T - 20 * 86400 ))), 10240 MB" "$ROOT/test.log"'
+check "... Recordings.json lists them under \"cleared\", newest first, and no longer under \"recordings\"; the next is the 10-day one" \
+      '[ "$(grep -c "\"gb\": 10.0" "$J")" = 2 ] && grep -A1 "\"cleared\": \[" "$J" | grep -q "\"end\": \"$(utc $(( T - 20 * 86400 )))\"" && ! grep -A100 "\"recordings\"" "$J" | grep -q "$(utc $(( T - 20 * 86400 )))" &&
+       grep -qF "\"nextToClear\": { \"start\": \"$(utc $(( T - 10 * 86400 - 10800 )))\"" "$J"'
+rm -f "$CK/off-state"; clrun
+check "... free space stuck low after deleting (Time Machine snapshots): nothing more for 24 hours, and \"Low space: yes\"" \
+      'there three.mp4 && [ "$(grep -c . "$CK/cleared.tsv")" = 2 ] && grep -q "^Low space: *yes" "$NOTE"'
+free_gb 80; clrun; free_gb 58; ago "$CK/clear-last" $(( 23 * 60 )); low_for 1; rm -f "$CK/off-state"; clrun
+check "... the steady state: a round that worked (space came back), then low again 23 hours later: \"Low space: no\", nothing deleted yet" \
+      'there three.mp4 && grep -q "^Low space: *no" "$NOTE" && grep -q "\"lowSpace\": false" "$J"'
+ago "$CK/clear-last" $(( 25 * 60 )); low_for 40; clrun
+check "... a day later it may clear again" '! there three.mp4 && there new.mp4'
+
+cl_reset; for i in 1 2 3 4 5 6 7 8; do mkrec "r$i.mp4" $(( 10 + i )) 3 1; done; free_gb 0; low_for 40; clrun
+check "... never more than 6 in a round, however much it needs (the 6 oldest)" \
+      '[ "$(ls "$REC"/r*.mp4 | wc -l | tr -d " ")" = 2 ] && there r1.mp4 && there r2.mp4'
+
+cl_reset; mkrec big.mp4 30 3 10 "$OUT"; ln -s "$OUT/big.mp4" "$REC/link.mp4"; mkdir -p "$OUT/dir"; mkrec indir.mp4 30 3 10 "$OUT/dir"; ln -s "$OUT/dir" "$REC/linked folder"
+mkrec notes.txt 30 3 10; mkrec keep.mp4 3 3 10; mkrec "short test.mp4" 30 0 1; free_gb 40; low_for 40; clrun
+check "... a link out of the folder, a linked folder, a file that is not a video and a short test recording are never deleted" \
+      '[ -e "$OUT/big.mp4" ] && [ -L "$REC/link.mp4" ] && [ -e "$OUT/dir/indir.mp4" ] && there notes.txt && there "short test.mp4" && [ ! -s "$CK/cleared.tsv" ]'
+
+cl_reset; mkrec old.mp4 30 3 10; mkrec "Ready to upload/waiting.mp4" 30 3 10; head -c 1000 /dev/zero > "$REC/growing now.mp4"; free_gb 40; low_for 40; clrun
+check "... a live on (a recording growing): nothing" 'there old.mp4 && there "Ready to upload/waiting.mp4"'
+rm -f "$REC/growing now.mp4"; low_for 40; clrun
+check "... and once it has stopped: the old one goes, never one waiting in \"Ready to upload\"" '! there old.mp4 && there "Ready to upload/waiting.mp4"'
+
+cl_reset; mkrec x.mp4 20 3 10; touch "$CK/uploads-on-since"; ago "$CK/uploads-on-since" $(( 30 * 1440 )); free_gb 40; low_for 40
+clrun SALSABEEL_UPLOADER_ALL_OFF=off SALSABEEL_UPLOADER_ON_SCREEN=off SALSABEEL_UPLOADER_LIVE_UPLOAD=off
+check "... uploads on: one that finished since uploads came on (it would still go up) is never deleted" \
+      '{ there x.mp4 || there "Ready to upload/x.mp4" || [ -n "$(ls "$REC/Ready to upload/" "$DRIVE" 2>/dev/null | grep -i "live")" ]; } && [ ! -s "$CK/cleared.tsv" ]'
+find "$DRIVE" -maxdepth 1 -type f -name "*.mp4" -delete
+
+cl_reset; e=$(( T - 20 * 86400 )); for n in "same end later start.mp4" "z same end earlier start.mp4"; do dd if=/dev/zero of="$REC/$n" bs=1 count=0 seek=10737418240 2>/dev/null; done
+born "$REC/z same end earlier start.mp4" $(( e - 7200 )); at "$REC/z same end earlier start.mp4" "$e"; born "$REC/same end later start.mp4" $(( e - 3600 )); at "$REC/same end later start.mp4" "$e"
+free_gb 70; free_gb 66; low_for 40; clrun SALSABEEL_UPLOADER_LOW_GB=70
+check "... two with the same end time: one round picks one, the one that started first, and keeps the other" \
+      '! there "z same end earlier start.mp4" && there "same end later start.mp4"'
+cl_reset; mkrec old.mp4 30 3 10; head -c 1000 /dev/zero > "$REC/live now.mp4"; free_gb 15; low_for 5; rm -f "$CK/off-state"; clrun
+check "... under the 20 GB floor, \"Low space: yes\" at once, even with a live on and clearing still waiting" \
+      'grep -q "^Low space: *yes" "$NOTE" && grep -q "\"lowSpace\": true" "$J" && there old.mp4'
+rm -f "$REC/live now.mp4"
+cl_reset; mkrec old.mp4 30 3 10; free_gb 40; low_for 40; mkdir "$CK/clear.lock"; clrun
+check "... one clearing at a time: while another holds the lock, nothing" 'there old.mp4 && [ ! -s "$CK/cleared.tsv" ]'
+touch "$CK/clear-last"; clrun
+check "... a run stopped part-way through a round (its lock and today's round left behind): no second round" 'there old.mp4'
+rmdir "$CK/clear.lock"; clrun
+check "... and once the lock is gone, today's round is still not repeated" 'there old.mp4'
+cl_reset; rm -f "$ROOT/freekb"
+
 check "no function is defined twice in the uploader (29 Dec: a second recording_now quietly replaced the first)" \
       '[ -z "$(grep -oE "^[A-Za-z_][A-Za-z0-9_]*\(\) *\{" "$ROOT/app/upload-lives.sh" | sort | uniq -d)" ]'
+check "no top-level setting is set twice, except the ones meant to be (29 Dec: a second CLEAR_EVERY quietly replaced the first)" \
+      '[ -z "$(grep -oE "^[A-Z_][A-Z0-9_]*=" "$ROOT/app/upload-lives.sh" | sort | uniq -d | grep -vxE "(RCLONE|FILES_LABEL|STATUS_NOW)=")" ]'
 
 check "nothing in this test can show on screen or play a sound (no osascript, afplay, open or say to reach)" \
       '! command -v osascript >/dev/null && ! command -v afplay >/dev/null && ! command -v open >/dev/null && ! command -v say >/dev/null && ! grep -qE "/usr/bin/(osascript|afplay|open|say)" "$ROOT/app/upload-lives.sh"'
