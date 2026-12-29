@@ -96,6 +96,17 @@ PING="${SALSABEEL_UPLOADER_PING:-ping}"
 STATUS_IDLE_EVERY=1800   # the status note: every 30 minutes when nothing is happening,
 STATUS_BUSY_EVERY=300    # every 5 while something is (an upload, a live, Drive full)
 OFF_STATUS_EVERY="${SALSABEEL_UPLOADER_OFF_EVERY:-600}"   # switched off: every 10 minutes, and within a minute of a change
+# Clearing old recordings when the Mac is low on space (29 Dec, Brandon: "Delete oldest when low"). It deletes the only copy,
+# so it is slow and bounded on purpose (as Frigate and ZoneMinder do: oldest first, a set amount per round, then stop):
+CLEAR_OLD="${SALSABEEL_UPLOADER_CLEAR_OLD:-on}"                     # off: never deletes anything (as before 29 Dec)
+CLEAR_LOW_GB="${SALSABEEL_UPLOADER_LOW_GB:-60}"                     # low: under this many GB free (the note's "Low space")
+CLEAR_TO_GB="${SALSABEEL_UPLOADER_CLEAR_TO_GB:-75}"                 # one round frees enough, by file sizes, to reach this
+CLEAR_KEEP_DAYS="${SALSABEEL_UPLOADER_CLEAR_KEEP_DAYS:-7}"          # never one that ended less than this many days ago
+CLEAR_WAIT="${SALSABEEL_UPLOADER_CLEAR_WAIT:-1800}"                 # low on every reading for this long first (df wobbles)
+CLEAR_ROUND_EVERY="${SALSABEEL_UPLOADER_CLEAR_ROUND_EVERY:-86400}"         # then nothing more for this long, whatever df says
+CLEAR_MAX="${SALSABEEL_UPLOADER_CLEAR_MAX:-6}"                      # and never more than this many files in one round
+CLEAR_GAP="${SALSABEEL_UPLOADER_CLEAR_GAP:-300}"                    # readings further apart than this (asleep): the wait starts again
+CLEAR_FLOOR_GB="${SALSABEEL_UPLOADER_FLOOR_GB:-20}"                 # under this, "Low space: yes" at once, whatever clearing does
 STATUS_EVERY=$STATUS_IDLE_EVERY
 CHECKS_FOLDER="Uploader checks"
 # "Who are you?": when a live starts, a button per presenter; one click saves it (on this Mac's screen only).
@@ -592,9 +603,19 @@ send_status() {
         fi
         echo "Backup copy:        $( [ -f "$BACKUP/upload-lives.sh" ] && echo "yes, in $BACKUP" || echo "not yet")"
         echo "Free on the Mac:    $(df -h "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')"
-        low_kb=$(( ${SALSABEEL_UPLOADER_LOW_GB:-60} * 1048576 )); free_kb=$(df -k "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
-        if [ -n "$free_kb" ] && [ "$free_kb" -lt "$low_kb" ] 2>/dev/null; then echo "Low space:          yes (under ${SALSABEEL_UPLOADER_LOW_GB:-60} GB: about 3 days of lives)"
+        if low_space; then echo "Low space:          yes (under $CLEAR_LOW_GB GB: about 3 days of lives$( [ "$CLEAR_OLD" = on ] && echo "; clearing can't free more now"))"
+        elif below_low; then echo "Low space:          no (under $CLEAR_LOW_GB GB, but clearing old recordings will free space)"
         else echo "Low space:          no"; fi
+        if [ "$CLEAR_OLD" = on ]; then
+            echo "Clearing old:       on (under $CLEAR_LOW_GB GB for $(( CLEAR_WAIT / 60 )) minutes: the oldest, to $CLEAR_TO_GB GB, at most $CLEAR_MAX a day; keeps the last $CLEAR_KEEP_DAYS days)"
+            nx=$(clear_first)
+            if [ -n "$nx" ]; then read -r ne ns nb _ <<< "$nx"; set -- "$ne" "$ns" "$nb"; echo "Next to clear:      recorded $(utc_of "$2") to $(utc_of "$1"), $(( $3 / 1048576 )) MB"
+            else echo "Next to clear:      nothing (none older than $CLEAR_KEEP_DAYS days that may go)"; fi
+            if [ -f "$APP_DIR/clear-refused" ]; then echo "Clearing refused:   $(cat "$APP_DIR/clear-refused")"; fi
+        else echo "Clearing old:       off"; fi
+        cl=$(cleared_recent)
+        echo "Cleared (30 days):  $(printf '%s' "$cl" | grep -c . || true)"
+        printf '%s\n' "$cl" | head -n 10 | while IFS="$(printf '\t')" read -r at s e b nm; do [ -n "$at" ] && echo "  $(utc_of "$at"): recorded $(utc_of "$s") to $(utc_of "$e"), $(( b / 1048576 )) MB"; done
         echo "Google Drive space:"
         echo "${drive:-  (not available)}"
         echo
@@ -628,7 +649,103 @@ file_growing() {   # a video in the recording folder changed in the last QUIET_M
     [ -d "$WATCH_DIR" ] && [ -n "$(find "$WATCH_DIR" -maxdepth 3 -name '.*' -prune -o -type f \( -iname '*.mp4' -o -iname '*.mov' -o -iname '*.mkv' -o -iname '*.flv' \) \
         -mmin -"$QUIET_MINUTES" -print 2>/dev/null | head -n 1)" ]
 }
-low_space() { local k; k=$(df -k "$HOME" 2>/dev/null | awk 'NR==2 {print $4}'); [ -n "$k" ] && [ "$k" -lt $(( ${SALSABEEL_UPLOADER_LOW_GB:-60} * 1048576 )) ] 2>/dev/null; }
+free_kb() {   # free space on the Mac in KB (the self-test can give its own from a file)
+    if [ -n "${SALSABEEL_UPLOADER_FREE_KB_FILE:-}" ] && [ -f "$SALSABEEL_UPLOADER_FREE_KB_FILE" ]; then cat "$SALSABEEL_UPLOADER_FREE_KB_FILE"; return; fi
+    df -k "$HOME" 2>/dev/null | awk 'NR==2 {print $4}'
+}
+below_low() { local k; k=$(free_kb); [ -n "$k" ] && [ "$k" -lt $(( CLEAR_LOW_GB * 1048576 )) ] 2>/dev/null; }
+low_space() {   # "Low space: yes": under the floor, or low and clearing can't help (off, nothing it may delete, or a round in the last day)
+    local k
+    below_low || return 1
+    [ "$CLEAR_OLD" = on ] || return 0
+    k=$(free_kb); if [ -n "$k" ] && [ "$k" -lt $(( CLEAR_FLOOR_GB * 1048576 )) ] 2>/dev/null; then return 0; fi   # (a live may be filling it)
+    if [ -f "$APP_DIR/clear-last" ] && [ $(( $(date +%s) - $(mtime "$APP_DIR/clear-last") )) -lt "$CLEAR_ROUND_EVERY" ]; then
+        [ -f "$APP_DIR/clear-unhelped" ]; return   # yes only if that round didn't help (no reading back at 60 GB or more since)
+    fi
+    [ -z "$(clear_first 600)" ]
+}
+real_dir() { ( cd "$1" 2>/dev/null && pwd -P ); }
+clear_first() {   # [max age]: what clearing would delete first. Worked out once per run (the note, Recordings.json and lowSpace all
+    local c="$APP_DIR/clear-first" l   # ask), or reused up to "max age" seconds old for the minute's lowSpace look. Never used to delete.
+    if [ -f "$c" ] && { [ "$(head -n 1 "$c")" = "$$" ] || { [ -n "${1:-}" ] && [ $(( $(date +%s) - $(mtime "$c") )) -lt "$1" ]; }; }; then
+        sed -n 2p "$c"; return
+    fi
+    l=$(clear_candidates | head -n 1); printf '%s\n%s\n' "$$" "$l" > "$c"; printf '%s\n' "$l" | grep . || true
+}
+clear_candidates() {   # what clearing may delete, oldest first: "end start bytes path", one per line
+    local f s e t b mb root dir on_since=""
+    [ -d "$WATCH_DIR" ] || return 0
+    root=$(real_dir "$WATCH_DIR"); [ -n "$root" ] || return 0
+    t=$(date +%s)
+    if [ "$ALL_OFF" != on ]; then   # uploads on: one that finished since they came on would still go up
+        [ -f "$APP_DIR/uploads-on-since" ] || return 0
+        on_since=$(mtime "$APP_DIR/uploads-on-since")
+    fi
+    recordings | while IFS= read -r f; do   # LIVE Studio's folder only (never "Ready to upload" or anything followed outside it)
+        is_video "$f" && [ -f "$f" ] && [ ! -L "$f" ] || continue
+        dir=$(real_dir "$(dirname "$f")"); case "$dir/" in "$root"/*) ;; *) continue ;; esac   # (a linked folder points out)
+        s=$(btime "$f"); e=$(mtime "$f"); b=$(fsize "$f"); mb=$(( b / 1048576 ))
+        [ -n "$s" ] && [ "$s" -gt 0 ] && [ "$e" -ge "$s" ] && [ "$e" -le "$t" ] && [ $(( e - s )) -le 43200 ] || continue   # times trusted
+        [ "$mb" -ge "$MIN_LIVE_MB" ] && [ $(( e - s )) -ge "$MIN_LIVE_SECONDS" ] || continue   # a live, as Recordings.json lists it
+        [ $(( t - e )) -ge $(( CLEAR_KEEP_DAYS * 86400 )) ] || continue
+        if [ -n "$on_since" ] && [ "$e" -ge "$on_since" ]; then continue; fi
+        printf '%s %s %s %s\n' "$e" "$s" "$b" "$f"
+    done | sort -k1,1n -k2,2n -k4
+}
+clear_old() {   # each minute: when low long enough, delete the fewest oldest recordings that take it to CLEAR_TO_GB, once a day
+    local t free need sum n f e s b list kb
+    [ "$CLEAR_OLD" = on ] || { rm -f "$APP_DIR/low-since" "$APP_DIR/low-seen"; return 0; }
+    t=$(date +%s)
+    if ! below_low; then rm -f "$APP_DIR/low-since" "$APP_DIR/low-seen" "$APP_DIR/clear-unhelped" "$APP_DIR/clear-none-noted"; return 0; fi
+    if [ ! -f "$APP_DIR/low-seen" ] || [ $(( t - $(mtime "$APP_DIR/low-seen") )) -gt "$CLEAR_GAP" ]; then rm -f "$APP_DIR/low-since"; fi   # (asleep in between)
+    touch "$APP_DIR/low-seen"
+    [ -f "$APP_DIR/low-since" ] || { touch "$APP_DIR/low-since"; return 0; }
+    [ $(( t - $(mtime "$APP_DIR/low-since") )) -ge "$CLEAR_WAIT" ] || return 0
+    if [ -f "$APP_DIR/clear-last" ] && [ $(( t - $(mtime "$APP_DIR/clear-last") )) -lt "$CLEAR_ROUND_EVERY" ]; then return 0; fi
+    if file_growing || { [ "$ALL_OFF" != on ] && [ -f "$APP_DIR/live-on" ]; }; then return 0; fi   # never while a live is on
+    free=$(free_kb); need=$(( CLEAR_TO_GB * 1048576 - free )); [ "$need" -gt 0 ] || return 0
+    # one clearing at a time (runs are one at a time already; this also covers a run started by hand alongside)
+    if [ -d "$APP_DIR/clear.lock" ] && [ $(( t - $(mtime "$APP_DIR/clear.lock") )) -gt 3600 ]; then rmdir "$APP_DIR/clear.lock" 2>/dev/null; fi
+    mkdir "$APP_DIR/clear.lock" 2>/dev/null || return 0
+    clear_round "$free" "$need"
+    rmdir "$APP_DIR/clear.lock" 2>/dev/null
+}
+clear_round() {   # free need: pick once, then delete
+    local free="$1" need="$2" t n e s b f list
+    t=$(date +%s)
+    if [ -f "$APP_DIR/clear-last" ] && [ $(( t - $(mtime "$APP_DIR/clear-last") )) -lt "$CLEAR_ROUND_EVERY" ]; then return 0; fi   # (again, holding the lock)
+    list=$(clear_candidates | awk -v need="$need" -v max="$CLEAR_MAX" '{ if (n >= max || sum >= need) exit; print; sum += int($3 / 1024); n++ }')
+    if [ -z "$list" ]; then
+        if [ ! -f "$APP_DIR/clear-none-noted" ]; then log "Low on space ($(( free / 1048576 )) GB free), but no recording is old enough to clear (all from the last $CLEAR_KEEP_DAYS days, waiting to upload or still recording)."; touch "$APP_DIR/clear-none-noted"; fi
+        return 0
+    fi
+    rm -f "$APP_DIR/clear-none-noted" "$APP_DIR/clear-refused"
+    touch "$APP_DIR/clear-last" "$APP_DIR/clear-unhelped"   # one round a day, whatever happens below; "unhelped" until a reading is fine
+    log "Low on space for $(( (t - $(mtime "$APP_DIR/low-since")) / 60 )) minutes ($(( free / 1048576 )) GB free): clearing the oldest recordings, up to $CLEAR_TO_GB GB."
+    n=0
+    while read -r e s b f; do
+        # right before: still a regular video file, not a link, in the folder, unchanged
+        if ! { [ -f "$f" ] && [ ! -L "$f" ] && is_video "$f" && [ "$(fsize "$f")" = "$b" ] && [ "$(mtime "$f")" = "$e" ] &&
+               case "$(real_dir "$(dirname "$f")")/" in "$(real_dir "$WATCH_DIR")"/*) true ;; *) false ;; esac; }; then
+            log "Clearing: \"${f#"$WATCH_DIR"/}\" changed or moved since it was picked, so it is left alone."; continue
+        fi
+        if rm -f -- "$f" 2>"$APP_DIR/clear-error" && [ ! -e "$f" ]; then
+            n=$((n + 1))
+            printf '%s\t%s\t%s\t%s\t%s\n' "$t" "$s" "$e" "$b" "${f#"$WATCH_DIR"/}" >> "$APP_DIR/cleared.tsv"
+            log "Cleared (deleted for good, low on space): \"${f#"$WATCH_DIR"/}\", recorded $(utc_of "$s") to $(utc_of "$e"), $(( b / 1048576 )) MB."
+        else
+            echo "$(date '+%Y-%m-%d %H:%M') macOS refused: $(head -c 200 "$APP_DIR/clear-error" 2>/dev/null)" > "$APP_DIR/clear-refused"
+            log "Clearing: macOS refused to delete \"${f#"$WATCH_DIR"/}\" ($(head -c 200 "$APP_DIR/clear-error" 2>/dev/null)). Nothing else changed; it tries again in a day."
+            break
+        fi
+    done <<< "$list"
+    rm -f "$APP_DIR/clear-error" "$APP_DIR/clear-first"
+}
+cleared_recent() {   # cleared in the last 30 days, newest first (max 100): "at start end bytes name"
+    local t; t=$(date +%s)
+    [ -f "$APP_DIR/cleared.tsv" ] || return 0
+    awk -F'\t' -v since=$(( t - 30 * 86400 )) '$1 >= since' "$APP_DIR/cleared.tsv" | sort -t"$(printf '\t')" -k1,1nr -k3,3nr | head -n 100
+}
 name_epoch() {   # "2026-12-18 13-15" (this Mac's local time, from a live's name) -> seconds; "" if it doesn't parse
     if [ "$(uname)" = "Darwin" ]; then date -j -f '%Y-%m-%d %H-%M-%S' "$1-00" '+%s' 2>/dev/null
     else date -d "$(printf '%s' "$1" | sed -E 's/ ([0-9]{2})-([0-9]{2})$/ \1:\2/')" '+%s' 2>/dev/null; fi
@@ -667,13 +784,23 @@ write_recordings_json() {   # $APP_DIR/Recordings.json, for the cloud (shape agr
     local rows unknown live=false free_kb low=false
     rows=$(recordings_rows)
     unknown=$(printf '%s\n' "$rows" | grep -cx unknown || true)
-    free_kb=$(df -k "$HOME" 2>/dev/null | awk 'NR==2 {print $4}')
-    if [ -n "$free_kb" ] && [ "$free_kb" -lt $(( ${SALSABEEL_UPLOADER_LOW_GB:-60} * 1048576 )) ] 2>/dev/null; then low=true; fi
+    free_kb=$(free_kb)
+    if low_space; then low=true; fi
     if file_growing; then live=true; fi
     {
-        printf '{ "room": "%s", "sentAt": "%s", "version": "%s", "uploads": "%s", "live": %s, "studio": "%s", "noteEveryMinutes": %s, "freeGb": %s, "lowSpace": %s, "unknown": %s,\n' \
+        printf '{ "room": "%s", "sentAt": "%s", "version": "%s", "uploads": "%s", "live": %s, "studio": "%s", "noteEveryMinutes": %s, "freeGb": %s, "lowSpace": %s, "unknown": %s, "clearing": "%s",\n' \
             "$ROOM" "$(utc_of "$(date +%s)")" "$(cat "$APP_DIR/VERSION" 2>/dev/null || echo unknown)" \
-            "$( [ "$ALL_OFF" = on ] && echo off || echo on )" "$live" "$(studio_state)" "$(( $( [ "$ALL_OFF" = on ] && echo "$OFF_STATUS_EVERY" || echo "$STATUS_IDLE_EVERY" ) / 60 ))" "$(( ${free_kb:-0} / 1048576 ))" "$low" "${unknown:-0}"
+            "$( [ "$ALL_OFF" = on ] && echo off || echo on )" "$live" "$(studio_state)" "$(( $( [ "$ALL_OFF" = on ] && echo "$OFF_STATUS_EVERY" || echo "$STATUS_IDLE_EVERY" ) / 60 ))" "$(( ${free_kb:-0} / 1048576 ))" "$low" "${unknown:-0}" "$( [ "$CLEAR_OLD" = on ] && echo on || echo off )"
+        nx=$(clear_first)
+        if [ -n "$nx" ]; then read -r ne ns nb _ <<< "$nx"; set -- "$ne" "$ns" "$nb"; printf '  "nextToClear": { "start": "%s", "end": "%s" },\n' "$(utc_of "$2")" "$(utc_of "$1")"
+        else printf '  "nextToClear": null,\n'; fi
+        printf '  "cleared": ['
+        cleared_recent | { first=1; while IFS="$(printf '\t')" read -r at s e b nm; do
+            [ -n "$at" ] || continue
+            if [ -z "$first" ]; then printf ','; fi; first=""
+            printf '\n    { "start": "%s", "end": "%s", "at": "%s", "gb": %s }' "$(utc_of "$s")" "$(utc_of "$e")" "$(utc_of "$at")" "$(awk -v b="$b" 'BEGIN { printf "%.1f", b / 1073741824 }')"
+        done; }
+        printf '\n  ],\n'
         printf '  "recordings": ['
         # newest first; one in Drive that is also still on this Mac (started within 90 seconds of it) is listed once
         printf '%s\n' "$rows" | grep -v -x -e unknown -e '' | sort -k1,1nr -k4,4r |
@@ -1776,6 +1903,7 @@ if [ "$ALL_OFF" = on ]; then   # switched off: nothing uploads or shows. The not
     # of a change (recording started or stopped, LIVE Studio opened or closed, low space) and otherwise every
     # OFF_STATUS_EVERY (29 Dec, Brandon: "I want to know as soon as something goes wrong"). Files and the process list only.
     NOW_LINE="Switched off: no Clock in, no windows, no uploads"
+    clear_old   # (low on space: the oldest recordings, slowly and boundedly; before lowSpace is worked out)
     state="recording=$(file_growing && echo yes || echo no) studio=$(studio_state) low=$(low_space && echo yes || echo no)"
     last=$(cat "$APP_DIR/off-state" 2>/dev/null)
     if [ "$state" != "$last" ] || [ ! -f "$APP_DIR/status-sent" ] || [ $(( $(date +%s) - $(mtime "$APP_DIR/status-sent") )) -ge "$OFF_STATUS_EVERY" ]; then
@@ -1787,6 +1915,7 @@ if [ "$ALL_OFF" = on ]; then   # switched off: nothing uploads or shows. The not
     exit 0
 fi
 if [ "${1:-}" = --signin-window ]; then signin_window "${2:-ask}"; exit 0; fi   # (a check: the window on its own)
+if [ -z "$HELPER_RUN" ]; then clear_old; fi   # uploads on: the same clearing (never one that would still go up)
 if [ "${1:-}" = --clock-in-helper ]; then clock_in_helper; exit 0; fi
 follow_live_studio
 while IFS= read -r f; do take_if_finished "$f" since; done < <(recordings)
