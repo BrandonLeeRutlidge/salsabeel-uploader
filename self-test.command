@@ -431,7 +431,7 @@ setup "$DRIVE"
 # Uploading during a live: slowly, watching the line, and never the live recording itself
 cat > "$ROOT/trickle-rclone" <<EOF
 #!/bin/bash
-if [ "\$1" = move ]; then exec "$RCLONE" "\$@" --disable Move; fi   # copy for real, so the speed cap shows
+if [ "\$1" = move ]; then exec "$RCLONE" "\$@" --disable Move,Copy; fi   # copy for real, so the speed cap shows (a Mac's own Copy is an instant clone)
 if [ "\$1" = rc ]; then   # like newer rclone (the Mac's): changing the speed needs a login
     case " \$* " in *" --user salsabeel --pass "*) ;; *)
         echo 'Failed to rc: operation "core/bwlimit" failed: authentication must be set up on the rc server to use "core/bwlimit"' >&2; exit 1 ;; esac

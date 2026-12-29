@@ -144,7 +144,11 @@ export LC_NUMERIC=C
 shopt -u patsub_replacement 2>/dev/null || true
 # config.sh sets WATCH_DIR, DEST (an rclone destination, e.g. "salsabeel-drive:Salsabeel lives") and RCLONE,
 # and may set ONLY_NEW_SINCE and UPDATE_URL ("" turns updates off).
-PATH="/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+if [ -n "${SALSABEEL_UPLOADER_TEST:-}" ]; then   # the self-test: its stand-ins (a pretend osascript, caffeinate ...) come first, and the
+    PATH="$PATH:/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"   # real ones stay out of reach (29 Dec: on a Mac the
+else                                                                              # real /usr/bin/osascript was put back in front of them)
+    PATH="/opt/homebrew/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$PATH"
+fi
 mkdir -p "$(dirname "$LOG")" "$APP_DIR"
 log() { printf '%s  %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >> "$LOG"; }
 if [ "$(uname)" = "Darwin" ]; then PREV_RUN=$(stat -f %m "$APP_DIR/last-run" 2>/dev/null); else PREV_RUN=$(stat -c %Y "$APP_DIR/last-run" 2>/dev/null); fi
