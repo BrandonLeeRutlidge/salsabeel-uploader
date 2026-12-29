@@ -1,0 +1,22 @@
+name: Mac self-test
+# The uploader's own self-test on a real Mac (GitHub's macOS machines are free for public repositories).
+# It uses only its own stand-ins: no Google sign-in, no keys. rclone is the laptops' own pinned build.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  self-test:
+    runs-on: macos-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: rclone (the laptops' pinned build, checked against its published SHA-256)
+        run: |
+          v=v1.75.2; z="rclone-$v-osx-arm64.zip"
+          curl -fsSLO "https://downloads.rclone.org/$v/$z"
+          curl -fsSL "https://downloads.rclone.org/$v/SHA256SUMS" | grep " $z\$" | shasum -a 256 -c -
+          unzip -q "$z" && sudo install -m 755 "rclone-$v-osx-arm64/rclone" /usr/local/bin/rclone && rclone version | head -1
+      - name: Self-test
+        run: bash ./self-test.command
