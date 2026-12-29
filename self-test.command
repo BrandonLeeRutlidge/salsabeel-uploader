@@ -1271,13 +1271,13 @@ head -c 2200000 /dev/zero > "$DRIVE/Salsabeel live $(localstamp "$b_done").mp4" 
 if [ "$(uname)" != "Darwin" ]; then   # (a Mac can't make a file created after its last change; Linux can, here)
     head -c 2200000 /dev/zero > "$REC/odd.mp4"; born "$REC/odd.mp4" "$T"; at "$REC/odd.mp4" $(( T - 3600 )); unknown_want=1
 else unknown_want=0; fi
-rm -f "$ROOT/app/off-noted" "$J"
+rm -f "$ROOT/app/off-noted" "$ROOT/app/off-state" "$J"   # (a note goes at once)
 SALSABEEL_UPLOADER_BTIMES="$ROOT/btimes" SALSABEEL_UPLOADER_MIN_LIVE_MB=1 SALSABEEL_UPLOADER_ALL_OFF=on bash "$ROOT/app/upload-lives.sh"
 c_done="{ \"start\": \"$(utc $(( T - 5400 )))\", \"end\": \"$(utc $(( T - 1800 )))\", \"mb\": 2, \"where\": \"laptop\" }"
 c_grow="{ \"start\": \"$(utc $(( T - 1200 )))\", \"end\": null, \"mb\": 2, \"where\": \"laptop\" }"
 c_drive="{ \"start\": \"$(utc "$d0")\", \"end\": \"$(utc $(( d0 + 10800 )))\", \"mb\": 2, \"where\": \"drive\" }"
 check "switched off: Recordings.json goes beside the note, with the room, uploads off, free space and the version" \
-      '[ -f "$J" ] && grep -q "^{ \"room\": \"salsabeel\", \"sentAt\": \"20..-..-..T..:..:..Z\", \"version\": \"[^\"]*\", \"uploads\": \"off\", \"live\": true, \"freeGb\": [0-9]*, \"lowSpace\": \(true\|false\), \"unknown\": $unknown_want,$" "$J"'
+      '[ -f "$J" ] && grep -q "^{ \"room\": \"salsabeel\", \"sentAt\": \"20..-..-..T..:..:..Z\", \"version\": \"[^\"]*\", \"uploads\": \"off\", \"live\": true, \"studio\": \"closed\", \"noteEveryMinutes\": 10, \"freeGb\": [0-9]*, \"lowSpace\": \(true\|false\), \"unknown\": $unknown_want,$" "$J"'
 check "... a finished recording with its true start (created) and end (last change)" 'grep -qF "$c_done" "$J"'
 check "... one still recording has no end yet (and makes \"live\": true)" 'grep -qF "$c_grow" "$J"'
 check "... one in Drive: start from its name, end from its last change; the cloud's \"Copied -\" left out" \
@@ -1290,6 +1290,36 @@ if command -v python3 >/dev/null 2>&1 && [ "$(uname)" != "Darwin" ]; then   # (n
     check "... it is valid JSON" 'python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert len(d[\"recordings\"]) == 3" "$J"'
 fi
 rm -f "$REC"/done.mp4 "$REC"/growing.mp4 "$REC"/test.mp4 "$REC"/tiny.mp4 "$REC"/odd.mp4 "$DRIVE"/*.mp4; rm -rf "$ROOT/btimes"
+
+# Switched off, checked every minute (29 Dec, Brandon: "I want to know as soon as something goes wrong"): a change goes
+# within one run; no change, nothing before 10 minutes; still no upload and nothing on screen
+offrun() { rm -f "$NOTE" "$J"; SALSABEEL_UPLOADER_ALL_OFF=on bash "$ROOT/app/upload-lives.sh"; }
+opened_before=$(opened); rm -f "$ROOT/app/off-state" "$ROOT/app/status-sent"
+offrun
+check "switched off: the first run sends the note and Recordings.json, with LIVE Studio closed" \
+      '[ -f "$NOTE" ] && [ -f "$J" ] && grep -q "^LIVE Studio: *closed$" "$NOTE" && grep -q "\"studio\": \"closed\"" "$J" && grep -q "\"live\": false" "$J"'
+offrun
+check "... with no change, nothing is sent again before 10 minutes" '[ ! -f "$NOTE" ] && [ ! -f "$J" ]'
+( exec -a "fakerec$$x" sleep 300 ) & fakestudio=$!; sleep 1
+offrun
+check "... LIVE Studio opened: sent within that run (\"studio\": \"open\")" \
+      '[ -f "$NOTE" ] && grep -q "^LIVE Studio: *open$" "$NOTE" && grep -q "\"studio\": \"open\"" "$J" && grep -q "Switched off, a change: .*studio=closed .*-> .*studio=open" "$ROOT/test.log"'
+head -c 2200000 /dev/zero > "$REC/Recording_now.mp4"
+offrun
+check "... a recording started: sent within that run (\"live\": true), and the recording is left where it is" \
+      '[ -f "$NOTE" ] && grep -q "^LIVE Studio: *open, recording$" "$NOTE" && grep -q "\"live\": true" "$J" && [ -f "$REC/Recording_now.mp4" ]'
+ago "$REC/Recording_now.mp4" 5
+offrun
+check "... the recording stopped: sent within that run" '[ -f "$NOTE" ] && grep -q "\"live\": false" "$J" && grep -q "recording=yes .* -> recording=no" "$ROOT/test.log"'
+kill "$fakestudio" 2>/dev/null; wait "$fakestudio" 2>/dev/null
+offrun
+check "... LIVE Studio closed: sent within that run" '[ -f "$NOTE" ] && grep -q "\"studio\": \"closed\"" "$J"'
+offrun; ago "$ROOT/app/status-sent" 11
+offrun
+check "... with no change, it still goes every 10 minutes" '[ -f "$NOTE" ] && [ -f "$J" ]'
+check "... and all along nothing uploaded and nothing showed on screen" \
+      '[ "$(count "$DRIVE" "*.mp4")" = 0 ] && [ "$(opened)" = "$opened_before" ] && [ -f "$REC/Recording_now.mp4" ] && ! ps -axo args= | grep -q "^osascript"'
+rm -f "$REC/Recording_now.mp4" "$ROOT/app/off-state"
 
 check "nothing in this test can show on screen or play a sound (no osascript, afplay, open or say to reach)" \
       '! command -v osascript >/dev/null && ! command -v afplay >/dev/null && ! command -v open >/dev/null && ! command -v say >/dev/null && ! grep -qE "/usr/bin/(osascript|afplay|open|say)" "$ROOT/app/upload-lives.sh"'
